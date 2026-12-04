@@ -123,6 +123,17 @@ test('native installer and deterministic artifact use the current base and nativ
     assert.notEqual(first.records('Tasks')[0]['Task Key'], clone.records('Tasks')[0]['Task Key']);
 });
 
+test('team pack schema edits are isolated to the selected team', () => {
+    const input = nativeInstallationInput({ workspaceId: 'wspSynthetic00000' });
+    const it = input.packs.find(({ key }) => key === 'it').tables[0];
+    const facilities = input.packs.find(({ key }) => key === 'facilities').tables[0];
+    const expected = structuredClone(facilities);
+    it.fields.push({ key: 'assetTag', name: 'Asset Tag', type: 'singleLineText' });
+    it.fields.find(({ key }) => key === 'notes').name = 'IT Notes';
+    it.fields.find(({ key }) => key === 'task').options.target.table = 'requests';
+    assert.deepEqual(facilities, expected);
+});
+
 test('updates and reopens request rollups without overwriting team notes, titles or status', async () => {
     const f = fixture();
     await f.run();

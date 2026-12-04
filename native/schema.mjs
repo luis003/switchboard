@@ -27,9 +27,10 @@ export const nativeContract = {
 };
 
 export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
-    const { requests, tasks, configuration, state, work } = structuredClone(nativeContract);
+    const { work, ...core } = nativeContract;
+    const { requests, tasks, configuration, state } = structuredClone(core);
     const team = (key, name) => ({
-        version: 1, key, revision: 1, placement: 'shared', forms: [], tables: [{ ...work, name }],
+        version: 1, key, revision: 1, placement: 'shared', forms: [], tables: [{ ...structuredClone(work), name }],
     });
     const packs = [{
         version: 1, key: 'core', revision: 1, placement: 'core',
