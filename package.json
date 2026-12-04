@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/planner.node.mjs test/schema.node.mjs test/client.node.mjs test/preview.node.mjs test/cli.node.mjs test/config-compiler.node.mjs test/config-airtable.node.mjs test/config-store.node.mjs test/config-cli.node.mjs test/config-parity.node.mjs test/installation.node.mjs test/installation-live.node.mjs test/installation-apply.node.mjs test/routing.node.mjs",
+    "test": "node --test test/planner.node.mjs test/schema.node.mjs test/client.node.mjs test/preview.node.mjs test/cli.node.mjs test/config-compiler.node.mjs test/config-airtable.node.mjs test/config-store.node.mjs test/config-cli.node.mjs test/config-parity.node.mjs test/installation.node.mjs test/installation-live.node.mjs test/installation-apply.node.mjs test/routing.node.mjs test/routing-client.node.mjs",
     "demo": "node demo.mjs",
     "demo:airtable": "node airtable/cli.mjs demo",
     "airtable": "node airtable/cli.mjs",
