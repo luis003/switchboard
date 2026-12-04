@@ -11,6 +11,7 @@ const MAX_URL_LENGTH = 16000;
 const MAX_OFFSET_LENGTH = 4096;
 const BASE_ID = /^app[a-zA-Z0-9]{14}$/;
 const TABLE_ID = /^tbl[a-zA-Z0-9]{14}$/;
+const VIEW_ID = /^viw[a-zA-Z0-9]{14}$/;
 const FIELD_ID = /^fld[a-zA-Z0-9]{14}$/;
 const RECORD_ID = /^rec[a-zA-Z0-9]{14}$/;
 
@@ -221,8 +222,11 @@ export function createAirtableReader(options = {}) {
 
     async function listRecords(options) {
         if (!isObject(options)) throw error('INVALID_INPUT', 'List options are required.');
-        const { tableId, fieldIds, filterByFormula, maxRecords = 1000 } = options;
+        const { tableId, fieldIds, filterByFormula, viewId, maxRecords = 1000 } = options;
         if (!isId(tableId, TABLE_ID)) throw error('INVALID_INPUT', 'An Airtable table ID is required.');
+        if (viewId !== undefined && !isId(viewId, VIEW_ID)) {
+            throw error('INVALID_INPUT', 'An optional view must be an Airtable view ID.');
+        }
         if (!Array.isArray(fieldIds) || fieldIds.length === 0 || fieldIds.length > MAX_PROJECTED_FIELDS) {
             throw error('INVALID_INPUT', 'Provide one to 102 distinct Airtable field IDs.');
         }
@@ -243,6 +247,7 @@ export function createAirtableReader(options = {}) {
 
         const url = new URL('/v0/' + baseId + '/' + tableId, AIRTABLE_ORIGIN);
         for (const id of allowed) url.searchParams.append('fields[]', id);
+        if (viewId !== undefined) url.searchParams.set('view', viewId);
         if (filterByFormula !== undefined) url.searchParams.set('filterByFormula', filterByFormula);
         url.searchParams.set('returnFieldsByFieldId', 'true');
         url.searchParams.set('pageSize', String(PAGE_SIZE));

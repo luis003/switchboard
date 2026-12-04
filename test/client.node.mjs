@@ -106,6 +106,22 @@ test('allows bounded full-table configuration reads without a formula across pag
     await assert.rejects(client.listRecords({ ...query, filterByFormula: null }), redacted('INVALID_INPUT'));
 });
 
+test('retains an authenticated view ID across pages and rejects non-view identifiers', async () => {
+    const seen = [];
+    const viewId = 'viwVVVVVVVVVVVVVV';
+    const client = reader(async (url, options) => {
+        seen.push(new URL(url));
+        assert.equal(options.headers.Authorization, 'Bearer ' + token);
+        return json(seen.length === 1 ? { records: [firstRecord], offset: 'next' } : { records: [nextRecord] });
+    });
+    assert.deepEqual(await client.listRecords({ ...query, viewId }), [firstRecord, nextRecord]);
+    assert.deepEqual(seen.map((url) => url.searchParams.get('view')), [viewId, viewId]);
+    for (const invalid of [null, 'Grid view', 'https://airtable.com/' + viewId, viewId + '\n']) {
+        await assert.rejects(client.listRecords({ ...query, viewId: invalid }), redacted('INVALID_INPUT'));
+    }
+    assert.equal(seen.length, 2);
+});
+
 test('rejects a repeated offset instead of issuing another request', async () => {
     let calls = 0;
     const client = reader(async () => {

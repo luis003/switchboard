@@ -26,14 +26,15 @@ Demos use synthetic data and make no external calls. Installation examples demon
 - Versioned function-pack definitions and shared, separate or existing-base placement.
 - Installation and upgrade plans that preserve ID-bound renames and customer-added fields.
 - Explicit additive schema application with preflight checks, local write journals and postflight verification.
+- Request-scoped routing through authenticated Airtable views, with status return from ordinary team tables in shared or separate bases.
 
 ## Boundaries
 
-Schema installation does not activate routing. Durable task execution, cross-base delivery/status reconciliation, OAuth onboarding, hosted billing and the optional Marketplace extension are not implemented. Cross-base references are reported as unavailable execution contracts, never created as invalid native links.
+Schema installation and routing are separate commands. The request runner is manually invoked. Scheduled execution, OAuth onboarding, hosted billing and the optional Marketplace extension remain future work. The schema installer reports cross-base native-link references as unavailable execution contracts.
 
 Airtable-hosted forms require manual setup and publication. The planner produces a form field checklist, not a generated progressive form. Extension installation is optional and manual. A hosted service does not automatically update native Airtable interfaces.
 
-Read [installation instructions](docs/INSTALLATION.md) before any live command. Read [contribution guidelines](CONTRIBUTING.md) before sharing fixtures or logs.
+Read the [installation instructions](docs/INSTALLATION.md) and [routing instructions](docs/ROUTING.md) before live commands. Read [contribution guidelines](CONTRIBUTING.md) before sharing fixtures or logs.
 
 ## Project layout
 
@@ -43,6 +44,7 @@ Read [installation instructions](docs/INSTALLATION.md) before any live command. 
 | `airtable/` | Bounded schema reads and task previews |
 | `config/` | Configuration compilation and local publication |
 | `installation/` | Function packs, placement plans and additive schema installer |
+| `routing/` | Request-scoped team delivery and status reconciliation |
 | `test/` | Synthetic regression tests |
 
 Some environment variables and serialized artifact identifiers retain the earlier `intakeaxis` name for compatibility. Installation uses `SWITCHBOARD_AIRTABLE_TOKEN`; legacy read-only configuration/task-preview tools use `INTAKEAXIS_AIRTABLE_TOKEN`. Neither loads environment files implicitly.
