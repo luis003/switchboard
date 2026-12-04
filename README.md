@@ -1,6 +1,8 @@
 # Switchboard
 
-An open-source foundation for configurable intake workflows and modular Airtable installations. Choose function packs, place their tables together or in separate bases, inspect the plan, and apply supported additive schema changes.
+Switchboard aims to provide an open-source, collaborative core for project management in Airtable: a configurable request and routing engine with modular receiving functions, designed to adapt and scale across different organizations.
+
+The core turns requests into team tasks and brings their status back to intake. Receiving functions, such as IT and Facilities, provide customizable workflows for the teams doing the work. Organizations can choose function packs, place their tables together or in separate bases, and extend their instance while preserving customizations through supported additive schema updates.
 
 **Early-stage developer tooling, not a production hosted service.** The current implementation provides local CLIs. ax1om is the intended default managed hosting and installation path; no hosted signup or subscription is available from this repository.
 

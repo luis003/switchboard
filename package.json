@@ -18,6 +18,6 @@
     "install:live": "node installation/apply-cli.mjs",
     "routing": "node routing/cli.mjs"
   },
-  "description": "Configurable Airtable workflow planning and additive schema installation.",
+  "description": "An open-source collaborative project-management core for Airtable, with a configurable request/routing engine and modular receiving functions designed to adapt and scale across organizations.",
   "license": "Apache-2.0"
 }
