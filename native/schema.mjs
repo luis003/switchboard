@@ -4,11 +4,15 @@ const link = (key, name, table) => ({
     key, name, type: 'multipleRecordLinks', options: { target: { pack: 'core', table }, crossBase: 'reject' },
 });
 const table = (key, name, primaryField, fields) => ({ key, name, primaryField, fields });
+const eventFields = [
+    text('recheck', 'Recheck Intake'), text('token', 'Routing Run Token'),
+    notes('pending', 'Routing Pending'), notes('index', 'Routing Index'),
+];
 
 export const nativeContract = {
     requests: table('requests', 'Requests', 'title', [
         text('title', 'Title'), notes('details', 'Details'), text('location', 'Location'),
-        text('type', 'Request Type'), text('status', 'Routing Status'),
+        text('type', 'Request Type'), text('status', 'Routing Status'), ...eventFields,
     ]),
     tasks: table('tasks', 'Tasks', 'title', [
         text('title', 'Title'), notes('key', 'Task Key'), text('lane', 'Lane Key'),
@@ -18,9 +22,6 @@ export const nativeContract = {
     configuration: table('configuration', 'Switchboard Config', 'key', [
         text('key', 'Key'), text('approved', 'Approved'), notes('definition', 'Definition'),
     ]),
-    state: table('state', 'Switchboard State', 'key', [
-        text('key', 'Key'), text('token', 'Run Token'), notes('pending', 'Pending'), text('cursor', 'Cursor'),
-    ]),
     work: table('work', 'Work', 'title', [
         text('title', 'Title'), text('status', 'Status'), notes('notes', 'Notes'), link('task', 'Task', 'tasks'),
     ]),
@@ -28,13 +29,13 @@ export const nativeContract = {
 
 export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
     const { work, ...core } = nativeContract;
-    const { requests, tasks, configuration, state } = structuredClone(core);
+    const { requests, tasks, configuration } = structuredClone(core);
     const team = (key, name) => ({
         version: 1, key, revision: 1, placement: 'shared', forms: [], tables: [{ ...structuredClone(work), name }],
     });
     const packs = [{
-        version: 1, key: 'core', revision: 1, placement: 'core',
-        tables: [requests, tasks, configuration, state],
+        version: 1, key: 'core', revision: 2, placement: 'core',
+        tables: [requests, tasks, configuration],
         forms: [{ key: 'submitRequest', name: 'Submit a Request', table: 'requests', fields: ['title', 'type', 'location', 'details'] }],
     }, team('it', 'IT Work'), team('facilities', 'Facilities Work')];
     return {
@@ -45,6 +46,23 @@ export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
         },
         snapshots: [],
     };
+}
+
+/** Add event fields without removing tables or discarding previously bound IDs. */
+export function withNativeEvents(installationInput) {
+    const input = structuredClone(installationInput);
+    const core = input.packs.find(({ key }) => key === 'core');
+    const requests = core?.tables.find(({ key }) => key === 'requests');
+    if (!requests) throw new Error('NATIVE_REQUESTS_TABLE_MISSING');
+    const missing = [];
+    for (const field of eventFields) {
+        const existing = requests.fields.find(({ key }) => key === field.key);
+        if (!existing) missing.push(structuredClone(field));
+        else if (existing.type !== field.type || existing.name !== field.name) throw new Error('NATIVE_EVENT_FIELD_CONFLICT');
+    }
+    requests.fields.push(...missing);
+    if (missing.length) core.revision++;
+    return input;
 }
 
 export function nativeSeedRecords() {
@@ -81,7 +99,6 @@ export function nativeSeedRecords() {
     };
     return {
         'Switchboard Config': [{ fields: { Key: 'routing', Approved: 'yes', Definition: JSON.stringify(config, null, 2) } }],
-        'Switchboard State': [{ fields: { Key: 'runtime' } }],
         Requests: [{ fields: {
             Title: 'Set up a sample workspace', 'Request Type': 'workspace-setup',
             Location: 'Room 101', Details: 'Provision a loaner laptop and prepare one desk.',

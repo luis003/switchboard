@@ -27,16 +27,31 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
         const fields = Object.fromEntries(spec.fields.map(({ key, name, type }) => [key, field(table, name, type)]));
         return { table, fields };
     }
-    function checkLink(source, key, target) {
-        if (source.fields[key].options?.linkedTableId !== target.table.id) fail('NATIVE_LINK_TARGET_MISMATCH');
+    function bindReciprocal(source, key, target, inverseKey) {
+        const forward = source.fields[key];
+        if (forward.options?.linkedTableId !== target.table.id) fail('NATIVE_LINK_TARGET_MISMATCH');
+        const inverseId = forward.options.inverseLinkFieldId;
+        if (!isId(inverseId, 'fld')) fail('NATIVE_INVERSE_LINK_MISSING');
+        let inverse;
+        try { inverse = target.table.getField(inverseId); } catch { fail('NATIVE_INVERSE_LINK_MISSING'); }
+        if (inverse?.id !== inverseId || inverse.type !== 'multipleRecordLinks' ||
+            inverse.options?.linkedTableId !== source.table.id || inverse.options.inverseLinkFieldId !== forward.id ||
+            Object.values(target.fields).some(({ id }) => id === inverseId)) {
+            fail('NATIVE_INVERSE_LINK_MISMATCH');
+        }
+        target.fields[inverseKey] = inverse;
     }
     async function rows(model, keys, limit, recordIds) {
+        if (recordIds?.length === 0) return [];
+        const requested = recordIds && new Set(recordIds);
         const fields = [...new Set(keys.map((key) => model.fields[key].id))];
         const result = await model.table.selectRecordsAsync({ fields, ...(recordIds ? { recordIds } : {}) });
         if (!Array.isArray(result.records) || result.records.length > limit) fail('NATIVE_RECORD_LIMIT');
         const ids = new Set();
         return result.records.map((row) => {
-            if (!isId(row.id, 'rec') || ids.has(row.id)) fail('NATIVE_RECORD_ID_INVALID');
+            if (!isId(row.id, 'rec') || ids.has(row.id) || (requested && !requested.has(row.id))) {
+                fail('NATIVE_RECORD_ID_INVALID');
+            }
             ids.add(row.id);
             const values = Object.fromEntries(keys.map((key) => [key, row.getCellValue(model.fields[key].id)]));
             return { id: row.id, ...values };
@@ -45,9 +60,17 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     function cells(model, values) {
         return Object.fromEntries(Object.entries(values).map(([key, value]) => [model.fields[key].id, value]));
     }
+    function linkIds(value, limit) {
+        if (value == null) return [];
+        if (!Array.isArray(value) || value.length > limit) fail('NATIVE_BAD_RECORD_LINK');
+        const ids = value.map((link) => link?.id);
+        if (ids.some((id) => !isId(id, 'rec')) || new Set(ids).size !== ids.length) fail('NATIVE_BAD_RECORD_LINK');
+        return ids;
+    }
     function linkedId(value) {
-        if (!Array.isArray(value) || value.length !== 1 || !isId(value[0]?.id, 'rec')) fail('NATIVE_BAD_RECORD_LINK');
-        return value[0].id;
+        const [id] = linkIds(value, 1);
+        if (!id) fail('NATIVE_BAD_RECORD_LINK');
+        return id;
     }
 
     const configuration = resolve(contract.configuration);
@@ -70,8 +93,7 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     if (!types.size) fail('NATIVE_CONFIG_INVALID');
     const requests = resolve(contract.requests);
     const tasks = resolve(contract.tasks);
-    const state = resolve(contract.state);
-    checkLink(tasks, 'request', requests);
+    bindReciprocal(tasks, 'request', requests, 'tasks');
     const routes = new Map();
     for (const route of definition.routes) {
         if (!sameKeys(route, ['teamKey', 'tableName']) || !cleanText(route.teamKey, 128) ||
@@ -79,12 +101,12 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
             fail('NATIVE_CONFIG_ROUTE_INVALID');
         }
         const work = resolve(contract.work, route.tableName);
-        checkLink(work, 'task', tasks);
+        bindReciprocal(work, 'task', tasks, `work.${route.teamKey}`);
         routes.set(route.teamKey, work);
     }
     const referencedInputs = new Set();
     const inputKeys = new Set();
-    const inputNames = new Set([requests.fields.status.name]);
+    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index'].map((key) => requests.fields[key].name));
     const inputs = new Map();
     for (const input of definition.inputFields) {
         if (!sameKeys(input, ['key', 'name', 'type']) || !cleanText(input.key, 128) || !cleanText(input.name, 128) ||
@@ -112,5 +134,5 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
         if (templates > 25) fail('NATIVE_CONFIG_TASK_LIMIT');
     }
     if ([...referencedInputs].some((key) => !inputs.has(key))) fail('NATIVE_CONFIG_INPUT_MISSING');
-    return { fail, isId, rows, cells, linkedId, config, types, requests, tasks, state, routes, inputs, childStatuses, parentStatuses };
+    return { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes, inputs, childStatuses, parentStatuses };
 }

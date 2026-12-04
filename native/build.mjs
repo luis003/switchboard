@@ -17,7 +17,7 @@ export function buildNativeScript() {
         '})();',
         normalize(resolveNativeConfiguration),
         normalize(runNative),
-        `await runNative(base, output, ${JSON.stringify(nativeContract)}, switchboardPlanner, resolveNativeConfiguration);`,
+        `await runNative(base, output, ${JSON.stringify(nativeContract)}, switchboardPlanner, resolveNativeConfiguration, input.config());`,
         '',
     ].join('\n');
 }

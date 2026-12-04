@@ -1,94 +1,142 @@
-/** Run one bounded reconciliation pass using only the Airtable Automation SDK. */
-export async function runNative(base, output, contract, planner, resolveConfiguration) {
+/** Reconcile a single native Airtable event using the current base's reciprocal links. */
+export async function runNative(base, output, contract, planner, resolveConfiguration, eventInput) {
+    const events = new Set(['request-created', 'request-recheck', 'work-status']);
+    const event = eventInput?.event;
+    const statusOnly = event === 'work-status';
+    const recheck = event === 'request-recheck';
+    const names = statusOnly ? ['event', 'recordId', 'teamKey'] : ['event', 'recordId'];
+    if (!eventInput || Array.isArray(eventInput) || typeof eventInput !== 'object' ||
+        Reflect.ownKeys(eventInput).length !== names.length || !names.every((name) => Object.hasOwn(eventInput, name)) ||
+        !events.has(event) || typeof eventInput.recordId !== 'string' || eventInput.recordId.length !== 17 ||
+        !/^rec[A-Za-z0-9]{14}$/.test(eventInput.recordId) || (statusOnly &&
+        (typeof eventInput.teamKey !== 'string' || !eventInput.teamKey || eventInput.teamKey.length > 128 ||
+            eventInput.teamKey.trim() !== eventInput.teamKey))) {
+        throw new Error('NATIVE_EVENT_INVALID');
+    }
+    const { recordId, teamKey } = eventInput;
     const api = await resolveConfiguration(base, contract, planner.validateConfig);
-    const { fail, isId, rows, cells, linkedId, config, types, requests, tasks, state, routes,
+    const { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes,
         inputs, childStatuses, parentStatuses } = api;
-    const stateKeys = ['key', 'token', 'pending', 'cursor'];
-    const [control] = await rows(state, stateKeys, 1);
-    if (control?.key !== 'runtime') fail('NATIVE_STATE_MISSING');
-    if (control.token || control.pending) fail('NATIVE_RECONCILIATION_REQUIRED');
-    const destinations = [...routes].map(([team, { table }]) => [team, table.id]);
-    let cursor = null;
-    if (control.cursor !== null) {
-        let saved;
-        try { saved = JSON.parse(control.cursor); } catch { fail('NATIVE_STATE_INVALID'); }
-        if (saved?.baseId !== base.id || !isId(saved.after, 'rec') || !Array.isArray(saved.destinations) ||
-            saved.destinations.some((entry) => !Array.isArray(entry) || entry.length !== 2)) fail('NATIVE_STATE_INVALID');
-        const current = new Map(destinations);
-        if (new Map(saved.destinations).size !== saved.destinations.length ||
-            saved.destinations.some(([team, table]) => current.get(team) !== table)) fail('NATIVE_DESTINATION_CHANGED');
-        cursor = saved.after;
+    const inputKeys = [...inputs.values()].map(({ projectionKey }) => projectionKey);
+    const requestKeys = ['title', 'type', 'status', 'recheck', 'token', 'pending', 'index', 'tasks', ...inputKeys];
+    const centralKeys = ['title', 'key', 'lane', 'template', 'team', 'status', 'request',
+        ...[...routes.keys()].map((team) => `work.${team}`)];
+    const teamKeys = ['task', 'status'];
+    const limit = 25;
+    const readOne = async (model, keys, id, code) => {
+        const [row] = await rows(model, keys, 1, [id]);
+        if (!row) fail(code);
+        return row;
+    };
+
+    let requestId = recordId;
+    let sourceTaskId;
+    if (statusOnly) {
+        const work = routes.get(teamKey);
+        if (!work) fail('NATIVE_EVENT_TEAM_UNKNOWN');
+        const source = await readOne(work, teamKeys, recordId, 'NATIVE_EVENT_WORK_MISSING');
+        sourceTaskId = linkedId(source.task);
+        const task = await readOne(tasks, ['request', 'team'], sourceTaskId, 'NATIVE_EVENT_TASK_MISSING');
+        if (task.team !== teamKey) fail('NATIVE_EVENT_TEAM_MISMATCH');
+        requestId = linkedId(task.request);
     }
 
-    const requestRows = await rows(requests, ['title', 'type', 'status', ...[...inputs.values()].map(({ projectionKey }) =>
-        projectionKey)], 300);
-    const knownRequests = new Map(requestRows.map((row) => [row.id, row]));
-    const templatesByType = new Map([...types].map(([key, { lanes }]) => [
-        key, new Map(lanes.flatMap((lane) => lane.taskTemplates.map((template) => [
-            JSON.stringify([lane.key, template]), lane.teamKey,
-        ]))),
-    ]));
-    function keyFor(requestId, lane, template) {
-        return JSON.stringify([base.id, 'native', requestId, lane, template]);
+    const readRequest = () => readOne(requests, requestKeys, requestId, 'NATIVE_REQUEST_NOT_FOUND');
+    const request = await readRequest();
+    const report = { event, requestId, outcome: 'reconciled', tasksCreated: 0, delivered: 0, taskUpdates: 0, requestUpdates: 0 };
+    function finish(outcome = 'reconciled') {
+        output.set('summary', JSON.stringify({ ...report, outcome }));
     }
-    const centralKeys = ['title', 'key', 'lane', 'template', 'team', 'status', 'request'];
-    const allCentral = new Map();
-    const byRequest = new Map();
-    function readCentral(row) {
-        const requestId = linkedId(row.request);
-        const known = knownRequests.get(requestId);
-        const team = templatesByType.get(known?.type)?.get(JSON.stringify([row.lane, row.template]));
-        if (!team || row.team !== team || row.key !== keyFor(requestId, row.lane, row.template) ||
+    if (recheck && request.recheck !== 'yes') {
+        finish('recheck-not-requested');
+        return;
+    }
+    if (request.token || request.pending) fail('NATIVE_RECONCILIATION_REQUIRED');
+    if (request.status !== null && !parentStatuses.has(request.status)) fail('NATIVE_INVALID_REQUEST_STATUS');
+
+    const templates = new Map(types.get(request.type)?.lanes.flatMap((lane) => lane.taskTemplates.map((template) => [
+        JSON.stringify([lane.key, template]), lane.teamKey,
+    ])));
+    function validateTask(row) {
+        const team = templates.get(JSON.stringify([row.lane, row.template]));
+        const key = JSON.stringify([base.id, 'native', requestId, row.lane, row.template]);
+        if (linkedId(row.request) !== requestId || !team || row.team !== team || row.key !== key ||
             typeof row.title !== 'string' || !row.title.trim() || !childStatuses.has(row.status)) {
             fail('NATIVE_INVALID_CENTRAL_TASK');
         }
-        return { ...row, requestId };
+        return row;
     }
-    const allTaskIds = new Set();
-    for (const row of await rows(tasks, centralKeys, 1500)) {
-        const task = readCentral(row);
-        if (allCentral.has(task.key)) fail('NATIVE_DUPLICATE_TASK_KEY');
-        allCentral.set(task.key, task);
-        allTaskIds.add(task.id);
-        if (!byRequest.has(task.requestId)) byRequest.set(task.requestId, []);
-        byRequest.get(task.requestId).push(task);
-    }
-    const centralById = new Map([...allCentral.values()].map((task) => [task.id, task]));
-    const workByTask = new Map();
-    let totalWork = 0;
-    for (const [team, work] of routes) {
-        const workRows = await rows(work, ['task', 'status'], 1500);
-        totalWork += workRows.length;
-        if (totalWork > 1500) fail('NATIVE_RECORD_LIMIT');
-        for (const row of workRows) {
-            const taskId = linkedId(row.task);
-            const task = centralById.get(taskId);
-            if (task?.team !== team || !childStatuses.has(row.status)) fail('NATIVE_INVALID_TEAM_WORK');
-            if (workByTask.has(taskId)) fail('NATIVE_DUPLICATE_TEAM_WORK');
-            workByTask.set(taskId, row);
+
+    function readIndex(value) {
+        if (value === null) return [];
+        if (typeof value !== 'string' || value.length > 65000) fail('NATIVE_INDEX_INVALID');
+        let index;
+        try { index = JSON.parse(value); } catch { fail('NATIVE_INDEX_INVALID'); }
+        if (!index || index.version !== 1 || !Array.isArray(index.entries) || index.entries.length > limit) {
+            fail('NATIVE_INDEX_INVALID');
         }
+        const keys = new Set();
+        for (const entry of index.entries) {
+            if (!entry || typeof entry.key !== 'string' || keys.has(entry.key) ||
+                !isId(entry.taskId, 'rec') || !isId(entry.workId, 'rec') || !isId(entry.tableId, 'tbl') ||
+                typeof entry.team !== 'string') fail('NATIVE_INDEX_INVALID');
+            keys.add(entry.key);
+        }
+        return index.entries;
     }
-    for (const task of allCentral.values()) {
-        if (task.status !== 'queued' && !workByTask.has(task.id)) fail('NATIVE_MISSING_TEAM_WORK');
+    const committed = readIndex(request.index);
+
+    async function inspect(parent) {
+        const taskIds = linkIds(parent.tasks, limit);
+        const central = await rows(tasks, centralKeys, taskIds.length, taskIds);
+        if (central.length !== taskIds.length) fail('NATIVE_MISSING_CENTRAL_TASK');
+        const graph = new Map();
+        const expectedWork = new Map([...routes.keys()].map((team) => [team, new Map()]));
+        for (const row of central) {
+            const task = validateTask(row);
+            if (graph.has(task.key)) fail('NATIVE_DUPLICATE_TASK_KEY');
+            const member = { task, work: null };
+            graph.set(task.key, member);
+            for (const [team, expected] of expectedWork) {
+                const [workId] = linkIds(task[`work.${team}`], 1);
+                if (!workId) continue;
+                if (team !== task.team || expected.has(workId)) fail('NATIVE_INVALID_TEAM_LINK');
+                expected.set(workId, member);
+            }
+        }
+        for (const [team, expected] of expectedWork) {
+            const work = routes.get(team);
+            const records = await rows(work, teamKeys, expected.size, [...expected.keys()]);
+            if (records.length !== expected.size) fail('NATIVE_MISSING_TEAM_WORK');
+            for (const row of records) {
+                const member = expected.get(row.id);
+                if (linkedId(row.task) !== member.task.id || !childStatuses.has(row.status)) fail('NATIVE_INVALID_TEAM_WORK');
+                member.work = row;
+            }
+        }
+        for (const entry of committed) {
+            const member = graph.get(entry.key);
+            if (member?.task.id !== entry.taskId || member.task.team !== entry.team ||
+                routes.get(entry.team)?.table.id !== entry.tableId || member.work?.id !== entry.workId) {
+                fail('NATIVE_COMMITTED_LINK_MISSING_OR_CHANGED');
+            }
+        }
+        for (const { task, work } of graph.values()) {
+            if (!work && task.status !== 'queued') fail('NATIVE_MISSING_TEAM_WORK');
+        }
+        return graph;
     }
 
-    const report = { checked: 0, skipped: 0, tasksCreated: 0, delivered: 0, taskUpdates: 0, requestUpdates: 0 };
-    const centralCreates = [];
-    const workCreates = new Map();
-    const taskUpdates = [];
-    const requestUpdates = [];
-    const candidates = requestRows.sort((left, right) => left.id < right.id ? -1 : 1);
-    const start = cursor === null ? 0 : candidates.findIndex(({ id }) => id > cursor);
-    const order = start <= 0 ? candidates : [...candidates.slice(start), ...candidates.slice(0, start)];
-    let checkedTasks = 0;
-    let after = cursor;
-
-    function plannedRequest(row, existing) {
-        if (typeof row.title !== 'string' || !row.title.trim() || row.title.length > 240 ||
-            !types.has(row.type) || (row.status !== null && !parentStatuses.has(row.status))) return null;
+    const graph = await inspect(request);
+    if (statusOnly && ![...graph.values()].some(({ task, work }) => task.id === sourceTaskId && work?.id === recordId)) {
+        fail('NATIVE_EVENT_WORK_NOT_LINKED');
+    }
+    function planRequest() {
+        if (typeof request.title !== 'string' || !request.title.trim() || request.title.length > 240 ||
+            !types.has(request.type)) return null;
         const fields = {};
         for (const [key, { projectionKey, type }] of inputs) {
-            const value = row[projectionKey];
+            const value = request[projectionKey];
             if (value === null && type !== 'boolean') continue;
             const projected = value === null ? false : value;
             if (typeof projected !== type) return null;
@@ -96,134 +144,150 @@ export async function runNative(base, output, contract, planner, resolveConfigur
         }
         try {
             return planner.planIntake(config, {
-                tenantId: base.id, installationId: 'native', requestId: row.id, typeKey: row.type, fields,
-            }, existing.map(({ key }) => key));
+                tenantId: base.id, installationId: 'native', requestId, typeKey: request.type, fields,
+            }, [...graph.keys()]);
         } catch { return null; }
     }
-    function requestStatus(statuses, lanes) {
-        if (statuses.includes('blocked') || lanes.some(({ status }) => status === 'blocked')) return 'blocked';
-        if (!statuses.length) return null;
-        if (statuses.every((status) => status === 'done')) return 'complete';
-        if (statuses.every((status) => status === 'queued')) return 'queued';
-        return 'active';
-    }
-    function scheduleDelivery(task) {
-        if (!workCreates.has(task.team)) workCreates.set(task.team, []);
-        workCreates.get(task.team).push(task);
-    }
-    for (const row of order) {
-        if (report.checked === 10) break;
-        const existing = byRequest.get(row.id) ?? [];
-        const plan = plannedRequest(row, existing);
-        if (plan && checkedTasks + existing.length + plan.tasks.length > 50) break;
-        report.checked++;
-        after = row.id;
-        if (!plan) {
-            report.skipped++;
-            continue;
-        }
-        checkedTasks += existing.length + plan.tasks.length;
+    const plan = planRequest();
+    if (!plan && statusOnly) fail('NATIVE_STATUS_REQUIRES_RECHECK');
+    const missingTeam = [...graph.values()].filter(({ work }) => !work).map(({ task }) => task);
+    if (statusOnly && (plan.tasks.length || missingTeam.length)) fail('NATIVE_STATUS_REQUIRES_RECHECK');
+    if (graph.size + (plan?.tasks.length ?? 0) > limit) fail('NATIVE_RECORD_LIMIT');
+
+    function summarize(current) {
+        const entries = [];
+        const taskUpdates = [];
         const statuses = [];
-        for (const task of existing) {
-            const work = workByTask.get(task.id);
-            const status = work?.status ?? 'queued';
-            if (!work) scheduleDelivery(task);
-            if (status !== task.status) taskUpdates.push({ id: task.id, status });
-            statuses.push(status);
+        for (const { task, work } of current.values()) {
+            if (!work) fail('NATIVE_MISSING_TEAM_WORK');
+            entries.push({
+                key: task.key, taskId: task.id, team: task.team, tableId: routes.get(task.team).table.id, workId: work.id,
+            });
+            statuses.push(work.status);
+            if (task.status !== work.status) taskUpdates.push({ id: task.id, status: work.status });
         }
-        for (const { taskKey: key, laneKey: lane, templateKey: template, teamKey: team } of plan.tasks) {
-            const task = { key, lane, template, team, requestId: row.id, title: `${row.title.trim()} — ${template}` };
-            centralCreates.push(task);
-            scheduleDelivery(task);
-            statuses.push('queued');
+        entries.sort((left, right) => left.key < right.key ? -1 : 1);
+        let status = null;
+        if (statuses.includes('blocked') || plan.lanes.some(({ status }) => status === 'blocked')) status = 'blocked';
+        else if (statuses.length) {
+            if (statuses.every((value) => value === 'done')) status = 'complete';
+            else if (statuses.every((value) => value === 'queued')) status = 'queued';
+            else status = 'active';
         }
-        const status = requestStatus(statuses, plan.lanes);
-        if (status === null) report.skipped++;
-        else if (status !== row.status) requestUpdates.push({ id: row.id, status });
+        return { taskUpdates, status, index: entries.length ? JSON.stringify({ version: 1, entries }) : null };
     }
-    if (allCentral.size + centralCreates.length > 1500 ||
-        totalWork + [...workCreates.values()].reduce((count, work) => count + work.length, 0) > 1500) fail('NATIVE_RECORD_LIMIT');
-    if (!report.checked) {
-        output.set('summary', JSON.stringify(report));
+
+    async function updateRequest(values) {
+        await requests.table.updateRecordsAsync([{ id: requestId, fields: cells(requests, values) }]);
+    }
+    function routingInputs(row) {
+        return JSON.stringify(['title', 'type', 'status', 'recheck', 'index', ...inputKeys].map((key) => row[key]));
+    }
+    if (!plan) {
+        if (recheck) {
+            if (JSON.stringify(await readRequest()) !== JSON.stringify(request)) fail('NATIVE_OVERLAP_DETECTED');
+            await updateRequest({ recheck: null });
+        }
+        finish('not-ready');
         return;
     }
 
-    const nextCursor = JSON.stringify({ baseId: base.id, after, destinations });
-    if (nextCursor === control.cursor && !centralCreates.length && !workCreates.size &&
-        !taskUpdates.length && !requestUpdates.length) {
-        output.set('summary', JSON.stringify(report));
-        return;
+    const centralCreates = plan.tasks.map(({ taskKey: key, laneKey: lane, templateKey: template, teamKey: team }) => ({
+        key, lane, template, team, title: `${request.title.trim()} — ${template}`,
+    }));
+    const workCreates = new Map();
+    for (const task of [...missingTeam, ...centralCreates]) {
+        if (!workCreates.has(task.team)) workCreates.set(task.team, []);
+        workCreates.get(task.team).push(task.key);
     }
+    if (!centralCreates.length && !workCreates.size) {
+        const snapshot = summarize(graph);
+        if (!recheck && !snapshot.taskUpdates.length && snapshot.index === request.index &&
+            (snapshot.status === null || snapshot.status === request.status)) {
+            finish(graph.size ? 'unchanged' : 'no-eligible-tasks');
+            return;
+        }
+    }
+
     const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const pending = JSON.stringify({
-        requests: order.slice(0, report.checked).map(({ id }) => id),
-        central: centralCreates.map(({ key }) => key),
-        deliveries: [...workCreates].map(([team, work]) => [routes.get(team).table.name, work.map(({ key }) => key)]),
-        taskUpdates, requestUpdates,
-    });
+    const intent = {
+        event, phase: 'dispatch', central: centralCreates.map(({ key }) => key),
+        deliveries: [...workCreates].map(([team, keys]) => [routes.get(team).table.name, keys]),
+    };
+    let pending = JSON.stringify(intent);
     if (pending.length > 65000) fail('NATIVE_JOURNAL_LIMIT');
-    async function updateControl(values) {
-        await state.table.updateRecordsAsync([{ id: control.id, fields: cells(state, values) }]);
-    }
-    async function verifyOwner() {
-        const [fresh] = await rows(state, stateKeys, 1, [control.id]);
-        if (fresh?.key !== 'runtime' || fresh.token !== token || fresh.pending !== pending ||
-            fresh.cursor !== control.cursor) fail('NATIVE_OVERLAP_DETECTED');
-    }
-    const [before] = await rows(state, stateKeys, 1, [control.id]);
-    if (before?.key !== 'runtime' || before.token || before.pending || before.cursor !== control.cursor) {
-        fail('NATIVE_OVERLAP_DETECTED');
-    }
-    await updateControl({ token, pending });
-    await verifyOwner();
+    if (JSON.stringify(await readRequest()) !== JSON.stringify(request)) fail('NATIVE_OVERLAP_DETECTED');
+    await updateRequest({ token, pending });
 
+    const assertOwner = (row) => {
+        if (row.token !== token || row.pending !== pending || routingInputs(row) !== routingInputs(request)) {
+            fail('NATIVE_OVERLAP_DETECTED');
+        }
+    };
+    const verifyOwner = async () => { assertOwner(await readRequest()); };
+    await verifyOwner();
     async function createdIds(model, records) {
         const ids = await model.table.createRecordsAsync(records.map((record) => ({ fields: cells(model, record) })));
         if (!Array.isArray(ids) || ids.length !== records.length || new Set(ids).size !== ids.length ||
             ids.some((id) => !isId(id, 'rec'))) fail('NATIVE_WRITE_UNCERTAIN');
         return ids;
     }
-    if (centralCreates.length) {
-        const createsByKey = new Map(centralCreates.map((task) => [task.key, task]));
-        const ids = await createdIds(tasks, centralCreates.map(({ requestId, ...task }) => ({
+
+    const expectedTasks = new Map([...graph].map(([key, { task }]) => [key, task]));
+    if (!statusOnly && centralCreates.length) {
+        const expected = new Map(centralCreates.map((task) => [task.key, task]));
+        const ids = await createdIds(tasks, centralCreates.map((task) => ({
             ...task, request: [{ id: requestId }], status: 'queued',
         })));
         const created = await rows(tasks, centralKeys, ids.length, ids);
         if (created.length !== ids.length) fail('NATIVE_WRITE_UNCERTAIN');
         for (const row of created) {
-            const task = readCentral(row);
-            const expected = createsByKey.get(task.key);
-            if (!expected || allTaskIds.has(task.id) || task.status !== 'queued' || task.title !== expected.title) {
-                fail('NATIVE_WRITE_UNCERTAIN');
-            }
-            createsByKey.delete(task.key);
-            allTaskIds.add(task.id);
-            allCentral.set(task.key, task);
+            const task = validateTask(row);
+            if (expected.get(task.key)?.title !== task.title || task.status !== 'queued') fail('NATIVE_WRITE_UNCERTAIN');
+            expected.delete(task.key);
+            expectedTasks.set(task.key, task);
         }
-        report.tasksCreated = centralCreates.length;
+        report.tasksCreated = ids.length;
     }
-    for (const [team, deliveries] of workCreates) {
-        await verifyOwner();
-        const work = routes.get(team);
-        const intended = new Set(deliveries.map(({ key }) => allCentral.get(key).id));
-        const ids = await createdIds(work, deliveries.map(({ key, title }) => ({
-            title, task: [{ id: allCentral.get(key).id }], status: 'queued',
-        })));
-        const created = await rows(work, ['task', 'status'], ids.length, ids);
-        if (created.length !== ids.length || created.some(({ task, status }) =>
-            !intended.delete(linkedId(task)) || status !== 'queued')) fail('NATIVE_WRITE_UNCERTAIN');
-        report.delivered += ids.length;
+    const expectedWorkIds = new Map();
+    if (!statusOnly) {
+        for (const [team, keys] of workCreates) {
+            await verifyOwner();
+            const ids = await createdIds(routes.get(team), keys.map((key) => {
+                const task = expectedTasks.get(key);
+                return { title: task.title, task: [{ id: task.id }], status: 'queued' };
+            }));
+            expectedWorkIds.set(team, new Set(ids));
+            report.delivered += ids.length;
+        }
+    }
+    const fresh = await readRequest();
+    assertOwner(fresh);
+    const current = await inspect(fresh);
+    if (current.size !== expectedTasks.size ||
+        [...expectedTasks].some(([key, task]) => current.get(key)?.task.id !== task.id) ||
+        [...graph].some(([key, { work }]) => work && current.get(key)?.work?.id !== work.id)) {
+        fail('NATIVE_GRAPH_CHANGED');
+    }
+    for (const [team, keys] of workCreates) {
+        const ids = expectedWorkIds.get(team);
+        if (keys.some((key) => !ids.delete(current.get(key)?.work?.id))) fail('NATIVE_WRITE_UNCERTAIN');
+    }
+    const { taskUpdates, status, index } = summarize(current);
+    const statusChanged = status !== null && status !== request.status;
+    await verifyOwner();
+    pending = JSON.stringify({ ...intent, phase: 'status', taskUpdates, requestStatus: statusChanged ? status : null });
+    if (pending.length > 65000 || (index?.length ?? 0) > 65000) fail('NATIVE_JOURNAL_LIMIT');
+    await updateRequest({ pending });
+    await verifyOwner();
+    if (taskUpdates.length) {
+        await tasks.table.updateRecordsAsync(taskUpdates.map(({ id, status }) => ({ id, fields: cells(tasks, { status }) })));
+        report.taskUpdates = taskUpdates.length;
     }
     await verifyOwner();
-    async function updateStatuses(model, updates) {
-        if (updates.length) await model.table.updateRecordsAsync(updates.map(({ id, status }) => ({
-            id, fields: cells(model, { status }),
-        })));
-        return updates.length;
-    }
-    report.taskUpdates = await updateStatuses(tasks, taskUpdates);
-    report.requestUpdates = await updateStatuses(requests, requestUpdates);
-    await verifyOwner();
-    await updateControl({ token: null, pending: null, cursor: nextCursor });
-    output.set('summary', JSON.stringify(report));
+    await updateRequest({
+        token: null, pending: null, index, ...(recheck ? { recheck: null } : {}), ...(statusChanged ? { status } : {}),
+    });
+    report.requestUpdates = Number(statusChanged);
+    finish(!current.size && status === null ? 'no-eligible-tasks' : 'reconciled');
 }
