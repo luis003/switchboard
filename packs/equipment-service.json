@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "Equipment service",
+  "inputFields": [
+    { "key": "assetTag", "name": "Asset Tag", "type": "singleLineText" },
+    { "key": "assetCategory", "name": "Asset Category", "type": "singleLineText" },
+    { "key": "room", "name": "Room", "type": "singleLineText" },
+    { "key": "isolated", "name": "Isolated", "type": "checkbox" },
+    { "key": "outageMinutes", "name": "Outage Minutes", "type": "number" },
+    { "key": "breakerLabel", "name": "Breaker Label", "type": "singleLineText" }
+  ],
+  "config": {
+    "version": 1,
+    "revision": "equipment-v1",
+    "tenantId": "sample-library",
+    "installationId": "facilities",
+    "requestTypes": [
+      {
+        "key": "equipment-repair",
+        "lanes": [
+          {
+            "key": "maintenance",
+            "enabled": true,
+            "teamKey": "facilities",
+            "match": [],
+            "requiredFields": ["assetTag", "room"],
+            "taskTemplates": ["inspect", "repair"]
+          },
+          {
+            "key": "electrical-safety",
+            "enabled": true,
+            "teamKey": "safety",
+            "match": [
+              { "field": "assetCategory", "op": "equals", "value": "electrical" },
+              { "field": "isolated", "op": "notEquals", "value": true }
+            ],
+            "requiredFields": ["outageMinutes", "isolated", "breakerLabel"],
+            "taskTemplates": ["isolate"]
+          }
+        ]
+      }
+    ]
+  }
+}
