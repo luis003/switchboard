@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "name": "marketing-requests",
+  "displayName": "Marketing Requests",
+  "audience": "anyone who needs work from Product Marketing, Design or Marketing Operations",
+  "maintainer": "the Marketing Operations team",
+  "formUrl": "https://airtable.com/appSynthetic00000/shrSynthetic00000",
+  "fields": [
+    { "name": "Title", "type": "singleLineText", "ask": "A short name for the request." },
+    { "name": "Request Type", "type": "singleLineText", "ask": "Which kind of request this is." },
+    { "name": "Details", "type": "multilineText", "ask": "What is needed, for whom, and anything the teams should know.", "required": true },
+    { "name": "Requested By", "type": "singleLineText", "ask": "Who the request is for, if not the person asking.", "required": true },
+    { "name": "Priority", "type": "singleSelect", "options": ["High", "Medium", "Low"], "ask": "How urgent it is." },
+    { "name": "Due Date", "type": "date", "ask": "The date it is needed by, if there is one." },
+    { "name": "Channels", "type": "multipleSelects", "options": ["Email", "Paid social", "Web", "Events", "Sales enablement"], "ask": "Which channels are in scope." },
+    { "name": "Budget", "type": "currency", "ask": false }
+  ],
+  "requestTypes": [
+    {
+      "key": "product-launch",
+      "label": "Product launch",
+      "description": "A new product or feature going to market that needs positioning, launch assets and campaign tracking.",
+      "ask": ["what is launching and for whom", "the launch date, if set", "who approves the messaging"],
+      "needs": ["Details"]
+    }
+  ],
+  "routingRevision": "example-1",
+  "connector": {
+    "baseId": "appSynthetic00000",
+    "table": "Requests"
+  }
+}

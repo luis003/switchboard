@@ -1,42 +1,44 @@
 # Switchboard
 
-Switchboard aims to provide an open-source, collaborative core for project management in Airtable: a configurable request and routing engine with modular receiving functions, designed to adapt and scale across different organizations.
+Request routing for Airtable. Someone submits one request; Switchboard creates a task for each team that needs to act, drops it into that team's own table, and rolls their progress back up to the request.
 
-The core turns requests into team tasks and brings their status back to intake. Receiving functions, such as IT and Facilities, provide customizable workflows for the teams doing the work. Organizations can choose function packs, place their tables together or in separate bases, and extend their instance while preserving customizations through supported additive schema updates.
+- **Runs inside Airtable.** Native automations on record create, explicit recheck and team status changes. No hosted service, no model, no runtime token.
+- **Configurable receiving teams.** Request types, which teams each one reaches, required details and task templates live in one validated configuration row. Up to six teams and 25 tasks per request.
+- **File requests from Claude or ChatGPT.** Generate a skill and a custom GPT from your base and routing, refreshed with one command when fields change, so people can describe a request in chat and submit it through your form. See [Assistant intake](docs/INTAKE.md).
+- **Safe schema changes.** Installation and upgrades are planned, fingerprinted and additive: customer-added fields and renamed fields survive.
 
-**Early-stage developer tooling, not a production hosted service.** The current implementation provides local CLIs. ax1om is the intended default managed hosting and installation path; no hosted signup or subscription is available from this repository.
+## Example
+
+Priya in product marketing needs a launch: positioning, a launch page, customer email and a sales one-pager. She files one "product launch" request, through the Airtable form or by describing it to Claude or ChatGPT. Switchboard creates six tasks across Product Marketing, Design and Marketing Operations, each in that team's own table and linked back to her request. As Design marks its work active and Product Marketing marks the brief done, her request moves from queued to active, shows blocked if any team is stuck, and turns complete when the last task closes.
 
 ## Quick start
 
-Requires Node.js 22 or newer. No third-party runtime or test dependencies are required.
+Requires Node.js 22 or newer. No third-party dependencies.
 
 ```sh
 npm test
-npm run demo
-npm run demo:airtable
-npm run demo:config
-npm run demo:installation
+node native/setup.mjs installation --workspace WORKSPACE_ID --name Switchboard > native-installation.json
+node native/setup.mjs seed > native-seed.json
+node native/build.mjs > switchboard-automation.js
 ```
 
-Demos use synthetic data and make no external calls. Installation examples demonstrate schema layout; they are not complete deployable workflow applications.
+Then follow [Native Airtable automation](docs/NATIVE.md) for the install, trigger and form steps, and [Installation and updates](docs/INSTALLATION.md) for the capture, plan and apply commands.
 
-## What works
+Prefer a guided setup? The **Switchboard Setup Kit** (paid download) packages this repository with an assistant workflow that interviews you about your teams, builds the configuration, and walks you through the Airtable steps. The code here stays free and complete.
 
-- Deterministic request planning with per-team requirements and stable task identities.
-- Read-only Airtable schema binding and task previews.
-- Table-driven configuration validation, immutable local publications and pinned previews.
-- Versioned function-pack definitions and shared, separate or existing-base placement.
-- Installation and upgrade plans that preserve ID-bound renames and customer-added fields.
-- Explicit additive schema application with preflight checks, local write journals and postflight verification.
-- Request-scoped routing through authenticated Airtable views, with status return from ordinary team tables in shared or separate bases.
+## What is verified
+
+- 161 automated tests on synthetic data, including the generated Airtable script run against a simulated base.
+- Live event tests in disposable Airtable bases: request creation, explicit recheck, status return, missing-information handling, stable task IDs, preserved titles and notes, and independent requests created together.
 
 ## Boundaries
 
-Schema installation and routing are separate commands. The request runner is manually invoked. Scheduled execution, OAuth onboarding, hosted billing and the optional Marketplace extension remain future work. The schema installer reports cross-base native-link references as unavailable execution contracts.
+- One base: Requests, Tasks and the receiving tables live together for native automation. Cross-base routing uses the separate request runner in `routing/`.
+- Airtable forms and automation triggers are configured in Airtable's UI; the docs list each step.
+- Run state is per request. Overlapping edits to the same request can need an explicit recheck. The per-request journal is advisory, not an exactly-once guarantee.
+- Not load-tested at production volume. Your Airtable plan's automation limits apply.
 
-Airtable-hosted forms require manual setup and publication. The planner produces a form field checklist, not a generated progressive form. Extension installation is optional and manual. A hosted service does not automatically update native Airtable interfaces.
-
-Read the [installation instructions](docs/INSTALLATION.md) and [routing instructions](docs/ROUTING.md) before live commands. Read [contribution guidelines](CONTRIBUTING.md) before sharing fixtures or logs.
+Read [contribution guidelines](CONTRIBUTING.md) before sharing fixtures or logs.
 
 ## Project layout
 
@@ -47,13 +49,15 @@ Read the [installation instructions](docs/INSTALLATION.md) and [routing instruct
 | `config/` | Configuration compilation and local publication |
 | `installation/` | Function packs, placement plans and additive schema installer |
 | `routing/` | Request-scoped team delivery and status reconciliation |
+| `native/` | Generated Airtable automation script and native schema |
+| `intake/` | Claude skill and custom GPT generator for chat intake |
 | `test/` | Synthetic regression tests |
 
 Some environment variables and serialized artifact identifiers retain the earlier `intakeaxis` name for compatibility. Installation uses `SWITCHBOARD_AIRTABLE_TOKEN`; legacy read-only configuration/task-preview tools use `INTAKEAXIS_AIRTABLE_TOKEN`. Neither loads environment files implicitly.
 
-## Hosting and support
+## Support
 
-All included code is open source. You may modify and operate it independently. Managed deployment, installation and operational support are intended to be offered through ax1om. Self-managed deployments have no guaranteed support or response time.
+All code is open source under Apache-2.0. Self-managed installs have no guaranteed support. Issues and pull requests are welcome.
 
 ## License
 

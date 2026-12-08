@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/planner.node.mjs test/schema.node.mjs test/client.node.mjs test/preview.node.mjs test/cli.node.mjs test/config-compiler.node.mjs test/config-airtable.node.mjs test/config-store.node.mjs test/config-cli.node.mjs test/config-parity.node.mjs test/installation.node.mjs test/installation-live.node.mjs test/installation-apply.node.mjs test/routing.node.mjs test/routing-client.node.mjs test/native.node.mjs",
+    "test": "node --test test/planner.node.mjs test/schema.node.mjs test/client.node.mjs test/preview.node.mjs test/cli.node.mjs test/config-compiler.node.mjs test/config-airtable.node.mjs test/config-store.node.mjs test/config-cli.node.mjs test/config-parity.node.mjs test/installation.node.mjs test/installation-live.node.mjs test/installation-apply.node.mjs test/routing.node.mjs test/routing-client.node.mjs test/native.node.mjs test/intake.node.mjs",
     "demo": "node demo.mjs",
     "demo:airtable": "node airtable/cli.mjs demo",
     "airtable": "node airtable/cli.mjs",
@@ -18,8 +18,9 @@
     "install:live": "node installation/apply-cli.mjs",
     "routing": "node routing/cli.mjs",
     "native:build": "node native/build.mjs",
-    "native:setup": "node native/setup.mjs"
+    "native:setup": "node native/setup.mjs",
+    "intake": "node intake/cli.mjs"
   },
-  "description": "An open-source collaborative project-management core for Airtable, with a configurable request/routing engine and modular receiving functions designed to adapt and scale across organizations.",
+  "description": "Request routing for Airtable: one request becomes tasks for each team, with status rolled back up.",
   "license": "Apache-2.0"
 }
