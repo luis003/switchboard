@@ -279,6 +279,12 @@ test('blocks invalid configuration and reciprocal schema before writes', async (
     row.Approved = 'no';
     await assert.rejects(f.run(), { message: 'NATIVE_CONFIG_NOT_APPROVED' });
     row.Approved = 'yes';
+    // Draft rows beside the approved one are ignored; two approved rows are ambiguous.
+    const configTable = f.tables.get('Switchboard Config');
+    configTable.records.set('recDraftRow000001', { ...structuredClone(row), Approved: 'no' });
+    configTable.records.set('recDraftRow000002', { ...structuredClone(row), Approved: 'yes' });
+    await assert.rejects(f.run(), { message: 'NATIVE_CONFIG_AMBIGUOUS' });
+    configTable.records.delete('recDraftRow000002');
     row.Definition = '{';
     await assert.rejects(f.run(), { message: 'NATIVE_CONFIG_INVALID' });
     const config = JSON.parse(seed['Switchboard Config'][0].fields.Definition);

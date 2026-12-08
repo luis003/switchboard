@@ -104,6 +104,9 @@ test('kit lists the configured fields and choices, with no engine fields to fill
     ]);
     const skill = files['claude/marketing-requests/SKILL.md'];
     assert.match(skill, /^---\nname: marketing-requests\ndescription: /);
+    // The description must be a quoted scalar: it contains ": ", which breaks unquoted YAML.
+    const descriptionLine = skill.split('\n')[2];
+    assert.match(JSON.parse(descriptionLine.slice('description: '.length)), /matches: Product launch/);
     assert.match(skill, /Submit this\?/);
     assert.match(skill, /\*\*Requested By\*\* \(required; short text\)/);
     assert.match(skill, /\*\*Priority\*\* \(optional; exactly one of: High, Medium, Low\)/);
@@ -170,6 +173,17 @@ test('resync keeps wording, follows renamed choices, new fields and new request 
         'new request type press-release', 'routing revision example-1 -> example-2', 'product-launch: needed before work can start is now Details, Requested By']) assert.ok(text.includes(expected), expected);
     assert.ok(result.skipped.some(({ name, reason }) => name === 'Approver' && /email field/.test(reason)));
     assert.notEqual(result.fingerprint, intakeFingerprint(previous));
+});
+
+test('a hidden source field survives sync and build', () => {
+    const previous = { ...clone(), source: { field: 'Submitted Via', value: 'assistant' } };
+    const result = syncIntakeSpec({ previous, table: table([{ name: 'Submitted Via', type: 'singleLineText' }]), routing });
+    assert.equal(result.spec.fields.find(({ name }) => name === 'Submitted Via').ask, false);
+    const url = new URL(prefillLink(validateIntakeSpec(result.spec, routing), { Title: 'T', 'Request Type': 'product-launch', Details: 'D' }));
+    assert.equal(url.searchParams.get('prefill_Submitted Via'), 'assistant');
+    const asked = structuredClone(result.spec);
+    asked.fields.find(({ name }) => name === 'Submitted Via').ask = 'Where did this come from?';
+    assert.equal(code(() => validateIntakeSpec(asked, routing)), 'INTAKE_SOURCE_INVALID');
 });
 
 test('sync refuses a table that is not a Switchboard Requests table', () => {

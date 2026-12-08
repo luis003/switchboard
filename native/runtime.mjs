@@ -193,7 +193,7 @@ export async function runNative(base, output, contract, planner, resolveConfigur
     }
 
     const centralCreates = plan.tasks.map(({ taskKey: key, laneKey: lane, templateKey: template, teamKey: team }) => ({
-        key, lane, template, team, title: `${request.title.trim()} — ${template}`,
+        key, lane, template, team, title: `${request.title.trim()}: ${template}`,
     }));
     const workCreates = new Map();
     for (const task of [...missingTeam, ...centralCreates]) {

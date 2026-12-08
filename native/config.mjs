@@ -74,8 +74,11 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
 
     const configuration = resolve(contract.configuration);
-    const [row] = await rows(configuration, ['key', 'approved', 'definition'], 1);
-    if (row?.key !== 'routing' || row.approved !== 'yes') fail('NATIVE_CONFIG_NOT_APPROVED');
+    // Draft rows may sit beside the live one; exactly one approved routing row drives the engine.
+    const approved = (await rows(configuration, ['key', 'approved', 'definition'], 50))
+        .filter((entry) => entry.key === 'routing' && entry.approved === 'yes');
+    if (approved.length !== 1) fail(approved.length ? 'NATIVE_CONFIG_AMBIGUOUS' : 'NATIVE_CONFIG_NOT_APPROVED');
+    const [row] = approved;
     if (typeof row.definition !== 'string' || row.definition.length > 64000) fail('NATIVE_CONFIG_INVALID');
     let definition;
     try { definition = JSON.parse(row.definition); } catch { fail('NATIVE_CONFIG_INVALID'); }

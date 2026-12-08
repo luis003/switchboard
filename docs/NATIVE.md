@@ -16,7 +16,7 @@ Replace `WORKSPACE_ID` with the workspace for the new base. Save the outputs as 
 
 Follow the capture, plan and apply steps in [Installation and updates](INSTALLATION.md) with the generated installation input. The schema includes Requests, Tasks, IT Work, Facilities Work and Switchboard Config. The installer adds links from Tasks to Requests and from work records to Tasks. Airtable creates the reciprocal fields, which the script resolves by current metadata.
 
-Use the generated seed to create one `routing` record in Switchboard Config. The sample Requests record is optional. The seed uses field names and supports fresh Airtable IDs. The `nativeInstallationInput` and `nativeSeedRecords` exports in `native/schema.mjs` provide the same data for an installation harness.
+Use the generated seed to create one `routing` record in Switchboard Config. You may keep draft routing rows beside it with Approved set to `no`; exactly one `routing` row may be approved. None approved stops routing with `NATIVE_CONFIG_NOT_APPROVED`, more than one with `NATIVE_CONFIG_AMBIGUOUS`. The sample Requests record is optional. The seed uses field names and supports fresh Airtable IDs. The `nativeInstallationInput` and `nativeSeedRecords` exports in `native/schema.mjs` provide the same data for an installation harness.
 
 For an existing scheduled installation, turn off its scheduled automation and use `withNativeEvents(previousInput)` from `native/schema.mjs`. Use the last installed `nextInput` with its previous bindings. The upgrade adds four fields to Requests and leaves its existing tables in place. After a validated event run, the script records existing linked tasks and deliveries in Routing Index.
 

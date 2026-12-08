@@ -102,7 +102,9 @@ export function validateIntakeSpec(spec, routing) {
         only(spec.source, ['field', 'value'], ['field', 'value'], 'INTAKE_SOURCE_INVALID');
         const field = text(spec.source.field, 128, 'INTAKE_SOURCE_INVALID');
         text(spec.source.value, 64, 'INTAKE_SOURCE_INVALID');
-        if (ENGINE_FIELDS.has(field) || names.has(field)) fail('INTAKE_SOURCE_INVALID');
+        // Sync lists every Requests field, so the hidden source field may appear, but never as a question.
+        const listed = spec.fields.find((entry) => entry.name === field);
+        if (ENGINE_FIELDS.has(field) || (listed && listed.ask !== false)) fail('INTAKE_SOURCE_INVALID');
     }
 
     if (!Array.isArray(spec.requestTypes) || spec.requestTypes.length < 1 || spec.requestTypes.length > 20) {
@@ -412,7 +414,8 @@ export function buildIntakeKit(input, routing) {
     const skill = [
         '---',
         `name: ${spec.name}`,
-        `description: ${description.slice(0, 1000)}`,
+        // Quoted: the description always contains ": ", which YAML rejects in a plain scalar.
+        `description: ${JSON.stringify(description.slice(0, 1000))}`,
         '---',
         '',
         `# ${spec.displayName}`,
