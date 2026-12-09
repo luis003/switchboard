@@ -4,6 +4,7 @@ Request routing for Airtable. Someone submits one request; Switchboard creates a
 
 - **Runs inside Airtable.** Native automations on record create, explicit recheck and team status changes. No hosted service, no model, no runtime token.
 - **Configurable receiving teams.** Request types, which teams each one reaches, required details and task templates live in one validated configuration row. Up to six teams and 25 tasks per request.
+- **Delay tracking.** Each task records when it was routed, started and closed, so queue time is separate from work time. An optional deadline per request type sets a due date in business days. See [Track delays](docs/NATIVE.md#track-delays).
 - **File requests from Claude or ChatGPT.** Generate a skill and a custom GPT from your base and routing, refreshed with one command when fields change, so people can describe a request in chat and submit it through your form. See [Assistant intake](docs/INTAKE.md).
 - **Safe schema changes.** Installation and upgrades are planned, fingerprinted and additive: customer-added fields and renamed fields survive.
 
@@ -28,7 +29,7 @@ Prefer a guided setup? The **Switchboard Setup Kit** (paid download) packages th
 
 ## What is verified
 
-- 161 automated tests on synthetic data, including the generated Airtable script run against a simulated base.
+- 170 automated tests on synthetic data, including the generated Airtable script run against a simulated base.
 - Live event tests in disposable Airtable bases: request creation, explicit recheck, status return, missing-information handling, stable task IDs, preserved titles and notes, and independent requests created together.
 
 ## Boundaries

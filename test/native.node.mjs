@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Script } from 'node:vm';
 import { planInstallation } from '../installation/planner.mjs';
 import { buildNativeScript } from '../native/build.mjs';
-import { nativeInstallationInput, nativeSeedRecords, withNativeEvents } from '../native/schema.mjs';
+import { nativeInstallationInput, nativeSeedRecords, withNativeEvents, withNativeTiming } from '../native/schema.mjs';
 
 const workspaceId = 'wspSynthetic00000';
 const installation = nativeInstallationInput({ workspaceId, name: 'Synthetic Native' });
@@ -424,4 +424,124 @@ test('six teams and 25 tasks fit the native query and mutation limits even on ex
     const calls = f.calls.slice(start);
     assert.ok(calls.filter(({ action }) => action === 'read').length <= 30);
     assert.ok(calls.filter(({ action }) => action !== 'read').length <= 15);
+});
+
+const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+function setDeadlines(f, deadlines) {
+    const [row] = f.records('Switchboard Config');
+    const definition = JSON.parse(row.Definition);
+    if (deadlines === undefined) delete definition.deadlines;
+    else definition.deadlines = deadlines;
+    row.Definition = JSON.stringify(definition);
+}
+function withoutTiming(input) {
+    const legacy = structuredClone(input);
+    const timingNames = new Set(['Due At', 'Routed At', 'Started At', 'Closed At']);
+    for (const table of legacy.packs[0].tables) table.fields = table.fields.filter(({ name }) => !timingNames.has(name));
+    legacy.packs[0].revision = 1;
+    return legacy;
+}
+function weekdaysBetween(from, to) {
+    let count = 0;
+    const date = new Date(from);
+    while (date.toISOString().slice(0, 10) < to.slice(0, 10)) {
+        date.setUTCDate(date.getUTCDate() + 1);
+        if (date.getUTCDay() !== 0 && date.getUTCDay() !== 6) count++;
+    }
+    return count;
+}
+
+test('stamps routed, started and closed on central tasks and keeps started across a reopen', async () => {
+    const f = fixture();
+    await f.run();
+    const byTeam = () => new Map(f.records('Tasks').map((row) => [row['Team Key'], row]));
+    for (const row of byTeam().values()) {
+        assert.match(row['Routed At'], iso);
+        assert.equal(row['Started At'] ?? null, null);
+        assert.equal(row['Closed At'] ?? null, null);
+    }
+    const [it] = f.records('IT Work');
+    it.Status = 'active';
+    await f.run(f.workEvent('it'));
+    const started = byTeam().get('it')['Started At'];
+    assert.match(started, iso);
+    assert.ok(started >= byTeam().get('it')['Routed At']);
+    assert.equal(byTeam().get('facilities')['Started At'] ?? null, null);
+    it.Status = 'done';
+    await f.run(f.workEvent('it'));
+    assert.match(byTeam().get('it')['Closed At'], iso);
+    assert.equal(byTeam().get('it')['Started At'], started);
+    it.Status = 'active';
+    await f.run(f.workEvent('it'));
+    assert.equal(byTeam().get('it')['Closed At'] ?? null, null);
+    assert.equal(byTeam().get('it')['Started At'], started);
+    // Going straight from queued to done records both start and close.
+    const [facilities] = f.records('Facilities Work');
+    facilities.Status = 'done';
+    await f.run(f.workEvent('facilities'));
+    assert.match(byTeam().get('facilities')['Started At'], iso);
+    assert.equal(byTeam().get('facilities')['Started At'], byTeam().get('facilities')['Closed At']);
+    assert.equal(f.records('Requests')[0]['Due At'] ?? null, null);
+});
+
+test('sets Due At once from the request type deadline in business days and backfills routed requests', async () => {
+    const f = fixture();
+    await f.run();
+    const [request] = f.records('Requests');
+    assert.equal(request['Due At'] ?? null, null);
+    setDeadlines(f, { 'workspace-setup': 3 });
+    assert.equal((await f.run()).outcome, 'reconciled');
+    const due = request['Due At'];
+    assert.match(due, iso);
+    assert.ok(![0, 6].includes(new Date(due).getUTCDay()));
+    assert.equal(weekdaysBetween(new Date().toISOString(), due), 3);
+    const writes = f.writes().length;
+    assert.equal((await f.run()).outcome, 'unchanged');
+    assert.equal(f.writes().length, writes);
+    setDeadlines(f, { 'workspace-setup': 10 });
+    request['Recheck Intake'] = 'yes';
+    await f.run({ event: 'request-recheck', recordId: f.requestId });
+    assert.equal(request['Due At'], due);
+
+    const fresh = fixture(300);
+    setDeadlines(fresh, { 'equipment-help': 2 });
+    await fresh.run();
+    assert.equal(fresh.records('Requests')[0]['Due At'] ?? null, null);
+});
+
+test('timing is off without the fields, all or nothing, and deadlines are validated', async () => {
+    const legacyInput = withoutTiming(installation);
+    const legacy = fixture(500, legacyInput);
+    assert.equal((await legacy.run()).outcome, 'reconciled');
+    for (const row of legacy.records('Tasks')) assert.equal(Object.hasOwn(row, 'Routed At'), false);
+    setDeadlines(legacy, { 'workspace-setup': 2 });
+    await assert.rejects(legacy.run(), { message: 'NATIVE_TIMING_FIELDS_MISSING' });
+
+    const partial = fixture(600);
+    partial.tables.get('Tasks').fields.delete('Closed At');
+    await assert.rejects(partial.run(), { message: 'NATIVE_TIMING_PARTIAL' });
+
+    const f = fixture(700);
+    for (const deadlines of [[], null, { unknown: 2 }, { 'workspace-setup': 0 }, { 'workspace-setup': 1.5 },
+        { 'workspace-setup': 366 }, { 'workspace-setup': '3' }]) {
+        setDeadlines(f, deadlines);
+        await assert.rejects(f.run(), { message: 'NATIVE_CONFIG_DEADLINE_INVALID' });
+    }
+    setDeadlines(f, {});
+    assert.equal((await f.run()).outcome, 'reconciled');
+    assert.equal(f.writes().filter(({ table }) => table === 'Switchboard Config').length, 0);
+});
+
+test('timing schema upgrade adds the four fields once without blockers', () => {
+    const legacy = withoutTiming(nativeInstallationInput({ workspaceId }));
+    const upgraded = withNativeTiming(legacy);
+    assert.equal(upgraded.packs[0].revision, 2);
+    const names = (key) => upgraded.packs[0].tables.find((table) => table.key === key).fields.map(({ name }) => name);
+    assert.ok(names('requests').includes('Due At'));
+    for (const name of ['Routed At', 'Started At', 'Closed At']) assert.ok(names('tasks').includes(name));
+    assert.deepEqual(withNativeTiming(upgraded), upgraded);
+    assert.deepEqual(planInstallation(upgraded).blockers, []);
+    const conflicting = structuredClone(legacy);
+    conflicting.packs[0].tables.find(({ key }) => key === 'tasks').fields.push({ key: 'routed', name: 'Sent At', type: 'singleLineText' });
+    assert.throws(() => withNativeTiming(conflicting), { message: 'NATIVE_TIMING_FIELD_CONFLICT' });
 });

@@ -44,12 +44,28 @@ Keep automations off during manual tests. A script action test writes real recor
 | `inputFields` | Request field mappings with `key`, Airtable field `name`, and `type`. Supported types are `singleLineText`, `multilineText`, `number` and `checkbox`. |
 | `routes` | `teamKey` and `tableName` pairs for receiving tables in this base. Each receiving table needs the bundled Work field contract and its own status automation. |
 | `requestTypes` | Intake planner request types with their lanes, matching predicates, required fields and task templates. The seed demonstrates `workspace-setup` and `equipment-help`. |
+| `deadlines` | Optional. An object that maps a request type key to a whole number of business days from 1 to 365, such as `{ "workspace-setup": 3 }`. Requires the delay-tracking fields. |
 
 Review the Definition JSON and set Approved to `yes`. Configure Airtable editing permissions for the configuration, routing fields and links. Keep the installed table and field names, or update the source contract and rebuild. Keep lane, template and destination identities stable after dispatch. Add lanes or templates for new work and recheck affected requests.
 
 Each event reads one request and its linked records. Dispatch derives task keys from the current base, request, lane and template. Titles combine the request title and template. A new work record starts `queued`. Team members can set `Status` to `active`, `blocked` or `done` and edit their own Title and Notes. Keep Task links intact.
 
 A request is `blocked` when a task or planner lane is blocked, `complete` when all tasks are done, `queued` when all tasks are queued, and `active` for other combinations. Reopening a task updates the rollup. If a status event finds new work waiting for dispatch, it reports that a recheck is required. Invalid configuration, broken links, duplicate keys and invalid team statuses prevent new rollup writes.
+
+## Track delays
+
+Delay tracking shows whether a request is late because work waited to start or because the work itself took long. New installations include four text fields that hold ISO 8601 UTC timestamps:
+
+| Field | Table | Set when |
+| --- | --- | --- |
+| `Routed At` | Tasks | Switchboard creates the task. |
+| `Started At` | Tasks | The team status first leaves `queued`. A reopen keeps the first value. |
+| `Closed At` | Tasks | The team status becomes `done`. A reopen clears it, and the next `done` sets it again. |
+| `Due At` | Requests | The first run that routes tasks for a request type listed in `deadlines`. It counts business days, Monday to Friday in UTC, and does not change afterwards. A request routed before you add a deadline gets one on its next run. |
+
+Queue time is `Started At` minus `Routed At`. Work time is `Closed At` minus `Started At`. In an Airtable formula, read a timestamp with `DATETIME_PARSE({Started At})`. Compare `Due At` with `NOW()` to find overdue requests.
+
+Timing is all or nothing. If none of the four fields exists, the script routes as before and writes no timestamps. If only some exist, every run stops with `NATIVE_TIMING_PARTIAL`. A `deadlines` entry without the fields stops with `NATIVE_TIMING_FIELDS_MISSING`. To add the fields to an existing installation, use `withNativeTiming(previousInput)` from `native/schema.mjs` with the last installed input and its bindings, then rebuild and paste the script. Tasks that were already active before the upgrade keep an empty `Started At`.
 
 ## Operate and recover
 

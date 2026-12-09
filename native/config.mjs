@@ -82,7 +82,9 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     if (typeof row.definition !== 'string' || row.definition.length > 64000) fail('NATIVE_CONFIG_INVALID');
     let definition;
     try { definition = JSON.parse(row.definition); } catch { fail('NATIVE_CONFIG_INVALID'); }
-    if (!sameKeys(definition, ['version', 'revision', 'inputFields', 'routes', 'requestTypes']) ||
+    const definitionKeys = ['version', 'revision', 'inputFields', 'routes', 'requestTypes'];
+    if (definition && typeof definition === 'object' && Object.hasOwn(definition, 'deadlines')) definitionKeys.push('deadlines');
+    if (!sameKeys(definition, definitionKeys) ||
         !Array.isArray(definition.inputFields) || definition.inputFields.length > 50 ||
         !Array.isArray(definition.routes) || definition.routes.length < 1 || definition.routes.length > 6) {
         fail('NATIVE_CONFIG_INVALID');
@@ -97,6 +99,30 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     const requests = resolve(contract.requests);
     const tasks = resolve(contract.tasks);
     bindReciprocal(tasks, 'request', requests, 'tasks');
+    // Delay tracking is all or nothing: either every timing field exists, or none does and timing is off.
+    const timingSpecs = [[requests, contract.timing.requests], [tasks, contract.timing.tasks]];
+    const present = timingSpecs.flatMap(([model, specs]) => specs.map((spec) => {
+        let entry;
+        try { entry = model.table.getField(spec.name); } catch { entry = null; }
+        return Boolean(entry);
+    }));
+    const timing = present.every(Boolean);
+    if (!timing && present.some(Boolean)) fail('NATIVE_TIMING_PARTIAL');
+    if (timing) {
+        for (const [model, specs] of timingSpecs) {
+            for (const { key, name, type } of specs) model.fields[key] = field(model.table, name, type);
+        }
+    }
+    const deadlines = new Map();
+    if (Object.hasOwn(definition, 'deadlines')) {
+        const value = definition.deadlines;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) fail('NATIVE_CONFIG_DEADLINE_INVALID');
+        for (const [typeKey, days] of Object.entries(value)) {
+            if (!types.has(typeKey) || !Number.isInteger(days) || days < 1 || days > 365) fail('NATIVE_CONFIG_DEADLINE_INVALID');
+            deadlines.set(typeKey, days);
+        }
+        if (deadlines.size && !timing) fail('NATIVE_TIMING_FIELDS_MISSING');
+    }
     const routes = new Map();
     for (const route of definition.routes) {
         if (!sameKeys(route, ['teamKey', 'tableName']) || !cleanText(route.teamKey, 128) ||
@@ -109,7 +135,8 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
     const referencedInputs = new Set();
     const inputKeys = new Set();
-    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index'].map((key) => requests.fields[key].name));
+    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index', ...(timing ? ['due'] : [])]
+        .map((key) => requests.fields[key].name));
     const inputs = new Map();
     for (const input of definition.inputFields) {
         if (!sameKeys(input, ['key', 'name', 'type']) || !cleanText(input.key, 128) || !cleanText(input.name, 128) ||
@@ -137,5 +164,6 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
         if (templates > 25) fail('NATIVE_CONFIG_TASK_LIMIT');
     }
     if ([...referencedInputs].some((key) => !inputs.has(key))) fail('NATIVE_CONFIG_INPUT_MISSING');
-    return { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes, inputs, childStatuses, parentStatuses };
+    return { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes, inputs, childStatuses, parentStatuses,
+        timing, deadlines };
 }

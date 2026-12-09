@@ -4,6 +4,11 @@ const link = (key, name, table) => ({
     key, name, type: 'multipleRecordLinks', options: { target: { pack: 'core', table }, crossBase: 'reject' },
 });
 const table = (key, name, primaryField, fields) => ({ key, name, primaryField, fields });
+// Delay tracking: ISO 8601 UTC text, so values sort and DATETIME_PARSE() reads them in formulas.
+const timingFields = {
+    requests: [text('due', 'Due At')],
+    tasks: [text('routed', 'Routed At'), text('started', 'Started At'), text('closed', 'Closed At')],
+};
 const eventFields = [
     text('recheck', 'Recheck Intake'), text('token', 'Routing Run Token'),
     notes('pending', 'Routing Pending'), notes('index', 'Routing Index'),
@@ -25,11 +30,14 @@ export const nativeContract = {
     work: table('work', 'Work', 'title', [
         text('title', 'Title'), text('status', 'Status'), notes('notes', 'Notes'), link('task', 'Task', 'tasks'),
     ]),
+    timing: timingFields,
 };
 
 export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
-    const { work, ...core } = nativeContract;
+    const { work, timing, ...core } = nativeContract;
     const { requests, tasks, configuration } = structuredClone(core);
+    requests.fields.push(...structuredClone(timing.requests));
+    tasks.fields.push(...structuredClone(timing.tasks));
     const team = (key, name) => ({
         version: 1, key, revision: 1, placement: 'shared', forms: [], tables: [{ ...structuredClone(work), name }],
     });
@@ -48,21 +56,33 @@ export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
     };
 }
 
-/** Add event fields without removing tables or discarding previously bound IDs. */
-export function withNativeEvents(installationInput) {
+function withCoreFields(installationInput, additions, conflictCode) {
     const input = structuredClone(installationInput);
     const core = input.packs.find(({ key }) => key === 'core');
-    const requests = core?.tables.find(({ key }) => key === 'requests');
-    if (!requests) throw new Error('NATIVE_REQUESTS_TABLE_MISSING');
-    const missing = [];
-    for (const field of eventFields) {
-        const existing = requests.fields.find(({ key }) => key === field.key);
-        if (!existing) missing.push(structuredClone(field));
-        else if (existing.type !== field.type || existing.name !== field.name) throw new Error('NATIVE_EVENT_FIELD_CONFLICT');
+    let added = 0;
+    for (const [tableKey, fields] of additions) {
+        const spec = core?.tables.find(({ key }) => key === tableKey);
+        if (!spec) throw new Error(`NATIVE_${tableKey.toUpperCase()}_TABLE_MISSING`);
+        for (const field of fields) {
+            const existing = spec.fields.find(({ key }) => key === field.key);
+            if (!existing) {
+                spec.fields.push(structuredClone(field));
+                added++;
+            } else if (existing.type !== field.type || existing.name !== field.name) throw new Error(conflictCode);
+        }
     }
-    requests.fields.push(...missing);
-    if (missing.length) core.revision++;
+    if (added) core.revision++;
     return input;
+}
+
+/** Add event fields without removing tables or discarding previously bound IDs. */
+export function withNativeEvents(installationInput) {
+    return withCoreFields(installationInput, [['requests', eventFields]], 'NATIVE_EVENT_FIELD_CONFLICT');
+}
+
+/** Add delay-tracking fields (Due At, Routed At, Started At, Closed At) to an existing installation. */
+export function withNativeTiming(installationInput) {
+    return withCoreFields(installationInput, Object.entries(timingFields), 'NATIVE_TIMING_FIELD_CONFLICT');
 }
 
 export function nativeSeedRecords() {
