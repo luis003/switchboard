@@ -5,8 +5,8 @@
  * until the admin writes a question for it.
  */
 import { createAirtableReader } from '../airtable/client.mjs';
-import { nativeContract } from '../native/schema.mjs';
-import { ENGINE_FIELDS, IntakeError, SUPPORTED_TYPES, TITLE_FIELD, TYPE_FIELD, intakeFingerprint } from './build.mjs';
+import { nativeContract, nativeTimingInstalled } from '../native/schema.mjs';
+import { ENGINE_FIELDS, IntakeError, SUPPORTED_TYPES, TIMING_FIELDS, TITLE_FIELD, TYPE_FIELD, intakeFingerprint } from './build.mjs';
 
 const fail = (code, detail) => { throw new IntakeError(code, detail); };
 const REQUESTS = nativeContract.requests.name;
@@ -31,8 +31,8 @@ const humanize = (key) => key.split('-').map((word, index) => (index ? word : wo
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Classify one Airtable field: a spec entry draft, an engine field (ignored), or skipped with a reason. */
-function classify(field) {
-    if (ENGINE_FIELDS.has(field.name)) return { engine: true };
+function classify(field, timing) {
+    if (ENGINE_FIELDS.has(field.name) || (timing && TIMING_FIELDS.has(field.name))) return { engine: true };
     if (COMPUTED.has(field.type)) return { skip: 'computed by Airtable' };
     if (!Object.hasOwn(SUPPORTED_TYPES, field.type)) return { skip: UNSUPPORTED_REASON[field.type] ?? `field type ${field.type} is not supported` };
     const entry = { name: field.name, type: field.type };
@@ -52,7 +52,7 @@ function classify(field) {
  * the metadata API; `routing` is the parsed routing definition; `defaults` supplies name, displayName and
  * formUrl when there is no previous spec. Returns { spec, changes, skipped, fingerprint }.
  */
-export function syncIntakeSpec({ previous = null, table, routing, defaults = {} }) {
+export function syncIntakeSpec({ previous = null, table, routing, defaults = {}, timing = false }) {
     if (!table || !Array.isArray(table.fields)) fail('INTAKE_SYNC_SCHEMA_INVALID');
     if (!routing || !Array.isArray(routing.requestTypes) || !routing.requestTypes.length) fail('INTAKE_SYNC_ROUTING_INVALID');
     for (const name of [TITLE_FIELD, TYPE_FIELD]) {
@@ -63,7 +63,7 @@ export function syncIntakeSpec({ previous = null, table, routing, defaults = {} 
     const before = new Map((previous?.fields ?? []).map((field) => [field.name, field]));
     const fields = [];
     for (const field of table.fields) {
-        const result = classify(field);
+        const result = classify(field, timing);
         if (result.engine) {
             if (before.has(field.name)) changes.push(`removed ${field.name}: Switchboard writes this field itself`);
             continue;
@@ -146,5 +146,5 @@ export async function readLiveBase({ token, baseId, fetchImpl }) {
     if (approved.length !== 1) fail('INTAKE_SYNC_ROUTING_NOT_APPROVED');
     let routing;
     try { routing = JSON.parse(approved[0].fields[ids.definition]); } catch { fail('INTAKE_SYNC_ROUTING_INVALID'); }
-    return { table: requests, routing };
+    return { table: requests, routing, timing: nativeTimingInstalled(tables) };
 }

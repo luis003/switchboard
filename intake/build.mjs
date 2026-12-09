@@ -24,10 +24,9 @@ const requestField = (key) => nativeContract.requests.fields.find((field) => fie
 export const TITLE_FIELD = requestField('title');
 export const TYPE_FIELD = requestField('type');
 /** Fields the engine writes. The assistant never fills them. */
-export const ENGINE_FIELDS = new Set([
-    ...['status', 'recheck', 'token', 'pending', 'index'].map(requestField),
-    ...nativeContract.timing.requests.map(({ name }) => name),
-]);
+export const ENGINE_FIELDS = new Set(nativeContract.engineRequestKeys.map(requestField));
+/** Requests fields the engine writes while delay tracking is installed (see nativeTimingInstalled). */
+export const TIMING_FIELDS = new Set(nativeContract.timing.requests.map(({ name }) => name));
 
 /** Airtable field types a form link can prefill, and how the assistant should phrase each value. */
 export const SUPPORTED_TYPES = {

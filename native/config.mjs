@@ -1,8 +1,9 @@
 /** Resolve the current base schema and reconcile against a validated configuration row. */
 export async function resolveNativeConfiguration(base, contract, validateConfig) {
     const fail = (code) => { throw new Error(code); };
-    const sameKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
-        Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+    const sameKeys = (value, keys, optional = []) => value && typeof value === 'object' && !Array.isArray(value) &&
+        keys.every((key) => Object.hasOwn(value, key)) &&
+        Object.keys(value).every((key) => keys.includes(key) || optional.includes(key));
     const isId = (value, prefix) => typeof value === 'string' && value.length === 17 &&
         value.startsWith(prefix) && /^[A-Za-z0-9]+$/.test(value);
     const cleanText = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max &&
@@ -13,10 +14,14 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     const parentStatuses = new Set(['queued', 'active', 'blocked', 'complete']);
 
     if (!isId(base.id, 'app')) fail('NATIVE_INVALID_BASE');
+    function probe(table, name) {
+        try { return table.getField(name) ?? null; } catch { return null; }
+    }
+    const matches = (entry, name, type) => entry?.name === name && entry.type === type && isId(entry.id, 'fld');
     function field(table, name, type) {
-        let entry;
-        try { entry = table.getField(name); } catch { fail('NATIVE_FIELD_MISSING'); }
-        if (entry?.name !== name || entry.type !== type || !isId(entry.id, 'fld')) fail('NATIVE_FIELD_MISMATCH');
+        const entry = probe(table, name);
+        if (!entry) fail('NATIVE_FIELD_MISSING');
+        if (!matches(entry, name, type)) fail('NATIVE_FIELD_MISMATCH');
         return entry;
     }
     function resolve(spec, name = spec.name) {
@@ -82,9 +87,7 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     if (typeof row.definition !== 'string' || row.definition.length > 64000) fail('NATIVE_CONFIG_INVALID');
     let definition;
     try { definition = JSON.parse(row.definition); } catch { fail('NATIVE_CONFIG_INVALID'); }
-    const definitionKeys = ['version', 'revision', 'inputFields', 'routes', 'requestTypes'];
-    if (definition && typeof definition === 'object' && Object.hasOwn(definition, 'deadlines')) definitionKeys.push('deadlines');
-    if (!sameKeys(definition, definitionKeys) ||
+    if (!sameKeys(definition, ['version', 'revision', 'inputFields', 'routes', 'requestTypes'], ['deadlines']) ||
         !Array.isArray(definition.inputFields) || definition.inputFields.length > 50 ||
         !Array.isArray(definition.routes) || definition.routes.length < 1 || definition.routes.length > 6) {
         fail('NATIVE_CONFIG_INVALID');
@@ -101,30 +104,18 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     bindReciprocal(tasks, 'request', requests, 'tasks');
     // Delay tracking turns on only when every timing field exists with its contract type. Otherwise the
     // script routes without timing and leaves customer fields that happen to share a name alone.
-    const timingSpecs = [[requests, contract.timing.requests], [tasks, contract.timing.tasks]];
-    const timing = timingSpecs.every(([model, specs]) => specs.every(({ name, type }) => {
-        let entry;
-        try { entry = model.table.getField(name); } catch { entry = null; }
-        return entry?.name === name && entry.type === type && isId(entry.id, 'fld');
-    }));
-    const timingKeys = { requests: [], tasks: [] };
-    if (timing) {
-        for (const [model, specs] of timingSpecs) {
-            for (const { key, name, type } of specs) model.fields[key] = field(model.table, name, type);
-        }
-        timingKeys.requests = contract.timing.requests.map(({ key }) => key);
-        timingKeys.tasks = contract.timing.tasks.map(({ key }) => key);
-    }
+    const found = [[requests, contract.timing.requests], [tasks, contract.timing.tasks]]
+        .flatMap(([model, specs]) => specs.map((spec) => ({ model, spec, entry: probe(model.table, spec.name) })));
+    const timing = found.every(({ spec, entry }) => matches(entry, spec.name, spec.type));
+    if (timing) for (const { model, spec, entry } of found) model.fields[spec.key] = entry;
     const deadlines = new Map();
-    if (Object.hasOwn(definition, 'deadlines')) {
-        const value = definition.deadlines;
-        if (!value || typeof value !== 'object' || Array.isArray(value)) fail('NATIVE_CONFIG_DEADLINE_INVALID');
-        for (const [typeKey, days] of Object.entries(value)) {
-            if (!types.has(typeKey) || !Number.isInteger(days) || days < 1 || days > 365) fail('NATIVE_CONFIG_DEADLINE_INVALID');
-            deadlines.set(typeKey, days);
-        }
-        if (deadlines.size && !timing) fail('NATIVE_TIMING_FIELDS_MISSING');
+    const deadlineValue = Object.hasOwn(definition, 'deadlines') ? definition.deadlines : {};
+    if (!deadlineValue || typeof deadlineValue !== 'object' || Array.isArray(deadlineValue)) fail('NATIVE_CONFIG_DEADLINE_INVALID');
+    for (const [typeKey, days] of Object.entries(deadlineValue)) {
+        if (!types.has(typeKey) || !Number.isInteger(days) || days < 1 || days > 365) fail('NATIVE_CONFIG_DEADLINE_INVALID');
+        deadlines.set(typeKey, days);
     }
+    if (deadlines.size && !timing) fail('NATIVE_TIMING_FIELDS_MISSING');
     const routes = new Map();
     for (const route of definition.routes) {
         if (!sameKeys(route, ['teamKey', 'tableName']) || !cleanText(route.teamKey, 128) ||
@@ -137,7 +128,7 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
     const referencedInputs = new Set();
     const inputKeys = new Set();
-    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index', ...timingKeys.requests]
+    const inputNames = new Set([...contract.engineRequestKeys, ...(timing ? ['due'] : [])]
         .map((key) => requests.fields[key].name));
     const inputs = new Map();
     for (const input of definition.inputFields) {
@@ -167,5 +158,5 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
     if ([...referencedInputs].some((key) => !inputs.has(key))) fail('NATIVE_CONFIG_INPUT_MISSING');
     return { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes, inputs, childStatuses, parentStatuses,
-        timingKeys, deadlines };
+        timing, deadlines };
 }

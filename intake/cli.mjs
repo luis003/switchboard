@@ -30,9 +30,9 @@ async function sync(rest) {
     if (!flags['--base'] || !flags['--spec']) throw new Error('INVALID_ARGUMENT');
     const specPath = resolve(flags['--spec']);
     const previous = await exists(specPath) ? await readJson(specPath) : null;
-    const { table, routing } = await readLiveBase({ token: process.env.SWITCHBOARD_AIRTABLE_TOKEN, baseId: flags['--base'] });
+    const { table, routing, timing } = await readLiveBase({ token: process.env.SWITCHBOARD_AIRTABLE_TOKEN, baseId: flags['--base'] });
     const result = syncIntakeSpec({
-        previous, table, routing,
+        previous, table, routing, timing,
         defaults: { name: flags['--name'], displayName: flags['--display'], formUrl: flags['--form'] },
     });
     const before = previous ? intakeFingerprint(previous) : null;

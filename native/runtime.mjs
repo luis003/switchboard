@@ -16,13 +16,12 @@ export async function runNative(base, output, contract, planner, resolveConfigur
     const { recordId, teamKey } = eventInput;
     const api = await resolveConfiguration(base, contract, planner.validateConfig);
     const { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes,
-        inputs, childStatuses, parentStatuses, timingKeys, deadlines } = api;
-    const timing = timingKeys.tasks.length > 0;
+        inputs, childStatuses, parentStatuses, timing, deadlines } = api;
     const inputKeys = [...inputs.values()].map(({ projectionKey }) => projectionKey);
     const requestKeys = ['title', 'type', 'status', 'recheck', 'token', 'pending', 'index', 'tasks', ...inputKeys,
-        ...timingKeys.requests];
+        ...(timing ? ['due'] : [])];
     const centralKeys = ['title', 'key', 'lane', 'template', 'team', 'status', 'request',
-        ...timingKeys.tasks,
+        ...(timing ? ['routed', 'started', 'closed'] : []),
         ...[...routes.keys()].map((team) => `work.${team}`)];
     const teamKeys = ['task', 'status'];
     const limit = 25;
@@ -30,9 +29,9 @@ export async function runNative(base, output, contract, planner, resolveConfigur
     const stamp = now.toISOString();
     // Deadlines count business days (Monday to Friday, UTC) from the earliest Routed At of the request's tasks.
     function dueAt(days, current) {
-        const routed = [...current.values()].map(({ task }) => task.routed)
-            .filter((value) => typeof value === 'string' && !Number.isNaN(Date.parse(value))).sort();
-        const date = new Date(routed.length ? Date.parse(routed[0]) : now.getTime());
+        const routed = [...current.values()].map(({ task }) => typeof task.routed === 'string' ? Date.parse(task.routed) : NaN)
+            .filter((value) => !Number.isNaN(value));
+        const date = new Date(routed.length ? Math.min(...routed) : now.getTime());
         for (let left = days; left > 0;) {
             date.setUTCDate(date.getUTCDate() + 1);
             const day = date.getUTCDay();

@@ -31,10 +31,23 @@ export const nativeContract = {
         text('title', 'Title'), text('status', 'Status'), notes('notes', 'Notes'), link('task', 'Task', 'tasks'),
     ]),
     timing: timingFields,
+    // Requests fields the engine always owns. Due At joins them only while delay tracking is installed.
+    engineRequestKeys: ['status', 'recheck', 'token', 'pending', 'index'],
 };
 
+/**
+ * True when delay tracking is installed: all four timing fields exist with their contract type.
+ * Takes metadata API tables ({ name, fields: [{ name, type }] }); the automation script applies the same rule.
+ */
+export function nativeTimingInstalled(tables) {
+    return Object.entries(timingFields).every(([tableKey, fields]) => {
+        const table = tables.find(({ name }) => name === nativeContract[tableKey].name);
+        return fields.every(({ name, type }) => table?.fields.some((field) => field.name === name && field.type === type));
+    });
+}
+
 export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
-    const { work, timing, ...core } = nativeContract;
+    const { work, timing, engineRequestKeys, ...core } = nativeContract;
     const { requests, tasks, configuration } = structuredClone(core);
     requests.fields.push(...structuredClone(timing.requests));
     tasks.fields.push(...structuredClone(timing.tasks));

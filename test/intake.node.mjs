@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildIntakeKit, intakeFingerprint, prefillLink, validateIntakeSpec } from '../intake/build.mjs';
 import { syncIntakeSpec } from '../intake/sync.mjs';
+import { nativeTimingInstalled } from '../native/schema.mjs';
 
 const spec = JSON.parse(readFileSync(new URL('../intake/example.json', import.meta.url), 'utf8'));
 const routing = { revision: 'example-1', requestTypes: [{ key: 'product-launch', lanes: [] }] };
@@ -186,12 +187,22 @@ test('a hidden source field survives sync and build', () => {
     assert.equal(code(() => validateIntakeSpec(asked, routing)), 'INTAKE_SOURCE_INVALID');
 });
 
-test('sync reports a previously asked field that Switchboard now writes itself', () => {
+test('Due At belongs to Switchboard only while delay tracking is installed', () => {
     const previous = clone();
-    previous.fields.push({ name: 'Due At', type: 'singleLineText', ask: 'When do you need it?' });
-    const result = syncIntakeSpec({ previous, table: table([{ name: 'Due At', type: 'singleLineText' }]), routing });
-    assert.ok(!result.spec.fields.some(({ name }) => name === 'Due At'));
-    assert.ok(result.changes.some((line) => line.startsWith('removed Due At: Switchboard writes this field itself')));
+    previous.fields.push({ name: 'Due At', type: 'date', ask: 'When do you need it?' });
+    const own = syncIntakeSpec({ previous, table: table([{ name: 'Due At', type: 'date' }]), routing });
+    assert.equal(own.spec.fields.find(({ name }) => name === 'Due At').ask, 'When do you need it?');
+    validateIntakeSpec(own.spec, routing);
+    const tracked = syncIntakeSpec({ previous, table: table([{ name: 'Due At', type: 'singleLineText' }]), routing, timing: true });
+    assert.ok(!tracked.spec.fields.some(({ name }) => name === 'Due At'));
+    assert.ok(tracked.changes.some((line) => line.startsWith('removed Due At: Switchboard writes this field itself')));
+    const tables = (dueType) => [
+        { name: 'Requests', fields: [{ name: 'Due At', type: dueType }] },
+        { name: 'Tasks', fields: ['Routed At', 'Started At', 'Closed At'].map((name) => ({ name, type: 'singleLineText' })) },
+    ];
+    assert.equal(nativeTimingInstalled(tables('singleLineText')), true);
+    assert.equal(nativeTimingInstalled(tables('date')), false);
+    assert.equal(nativeTimingInstalled(tables('singleLineText').slice(0, 1)), false);
 });
 
 test('sync refuses a table that is not a Switchboard Requests table', () => {
