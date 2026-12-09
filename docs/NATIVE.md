@@ -59,13 +59,13 @@ Delay tracking shows whether a request is late because work waited to start or b
 | Field | Table | Set when |
 | --- | --- | --- |
 | `Routed At` | Tasks | Switchboard creates the task. |
-| `Started At` | Tasks | The team status first leaves `queued`. A reopen keeps the first value. |
+| `Started At` | Tasks | The team status moves out of `queued`. A reopen keeps the first value. |
 | `Closed At` | Tasks | The team status becomes `done`. A reopen clears it, and the next `done` sets it again. |
-| `Due At` | Requests | The first run that routes tasks for a request type listed in `deadlines`. It counts business days, Monday to Friday in UTC, and does not change afterwards. A request routed before you add a deadline gets one on its next run. |
+| `Due At` | Requests | The first run that routes tasks for a request type listed in `deadlines`. It counts business days, Monday to Friday in UTC, from the earliest `Routed At` of the request's tasks, and does not change afterwards. A request routed before you add a deadline gets one on its next run, still counted from its `Routed At`. |
 
 Queue time is `Started At` minus `Routed At`. Work time is `Closed At` minus `Started At`. In an Airtable formula, read a timestamp with `DATETIME_PARSE({Started At})`. Compare `Due At` with `NOW()` to find overdue requests.
 
-Timing is all or nothing. If none of the four fields exists, the script routes as before and writes no timestamps. If only some exist, every run stops with `NATIVE_TIMING_PARTIAL`. A `deadlines` entry without the fields stops with `NATIVE_TIMING_FIELDS_MISSING`. To add the fields to an existing installation, use `withNativeTiming(previousInput)` from `native/schema.mjs` with the last installed input and its bindings, then rebuild and paste the script. Tasks that were already active before the upgrade keep an empty `Started At`.
+Timing turns on only when all four fields exist as single line text fields with these exact names. Otherwise the script routes as before, writes no timestamps, and leaves any of your own fields with these names untouched. A `deadlines` entry without the four fields stops every run with `NATIVE_TIMING_FIELDS_MISSING`. To add the fields to an existing installation, use `withNativeTiming(previousInput)` from `native/schema.mjs` with the last installed input and its bindings, then rebuild and paste the script. The installation plan reports a name collision if one of your fields already uses a timing name; rename yours first. Tasks created before the upgrade have no `Routed At`, and tasks already past `queued` keep an empty `Started At`. Once timing is on, `Due At` is reserved: it cannot be a routing input field, and chat intake never asks for it.
 
 ## Operate and recover
 

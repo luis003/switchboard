@@ -186,6 +186,14 @@ test('a hidden source field survives sync and build', () => {
     assert.equal(code(() => validateIntakeSpec(asked, routing)), 'INTAKE_SOURCE_INVALID');
 });
 
+test('sync reports a previously asked field that Switchboard now writes itself', () => {
+    const previous = clone();
+    previous.fields.push({ name: 'Due At', type: 'singleLineText', ask: 'When do you need it?' });
+    const result = syncIntakeSpec({ previous, table: table([{ name: 'Due At', type: 'singleLineText' }]), routing });
+    assert.ok(!result.spec.fields.some(({ name }) => name === 'Due At'));
+    assert.ok(result.changes.some((line) => line.startsWith('removed Due At: Switchboard writes this field itself')));
+});
+
 test('sync refuses a table that is not a Switchboard Requests table', () => {
     const notSwitchboard = { fields: [{ name: 'Title', type: 'singleLineText' }] };
     assert.equal(code(() => syncIntakeSpec({ previous: clone(), table: notSwitchboard, routing })), 'INTAKE_SYNC_NOT_SWITCHBOARD');

@@ -99,19 +99,21 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     const requests = resolve(contract.requests);
     const tasks = resolve(contract.tasks);
     bindReciprocal(tasks, 'request', requests, 'tasks');
-    // Delay tracking is all or nothing: either every timing field exists, or none does and timing is off.
+    // Delay tracking turns on only when every timing field exists with its contract type. Otherwise the
+    // script routes without timing and leaves customer fields that happen to share a name alone.
     const timingSpecs = [[requests, contract.timing.requests], [tasks, contract.timing.tasks]];
-    const present = timingSpecs.flatMap(([model, specs]) => specs.map((spec) => {
+    const timing = timingSpecs.every(([model, specs]) => specs.every(({ name, type }) => {
         let entry;
-        try { entry = model.table.getField(spec.name); } catch { entry = null; }
-        return Boolean(entry);
+        try { entry = model.table.getField(name); } catch { entry = null; }
+        return entry?.name === name && entry.type === type && isId(entry.id, 'fld');
     }));
-    const timing = present.every(Boolean);
-    if (!timing && present.some(Boolean)) fail('NATIVE_TIMING_PARTIAL');
+    const timingKeys = { requests: [], tasks: [] };
     if (timing) {
         for (const [model, specs] of timingSpecs) {
             for (const { key, name, type } of specs) model.fields[key] = field(model.table, name, type);
         }
+        timingKeys.requests = contract.timing.requests.map(({ key }) => key);
+        timingKeys.tasks = contract.timing.tasks.map(({ key }) => key);
     }
     const deadlines = new Map();
     if (Object.hasOwn(definition, 'deadlines')) {
@@ -135,7 +137,7 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
     const referencedInputs = new Set();
     const inputKeys = new Set();
-    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index', ...(timing ? ['due'] : [])]
+    const inputNames = new Set(['status', 'recheck', 'token', 'pending', 'index', ...timingKeys.requests]
         .map((key) => requests.fields[key].name));
     const inputs = new Map();
     for (const input of definition.inputFields) {
@@ -165,5 +167,5 @@ export async function resolveNativeConfiguration(base, contract, validateConfig)
     }
     if ([...referencedInputs].some((key) => !inputs.has(key))) fail('NATIVE_CONFIG_INPUT_MISSING');
     return { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes, inputs, childStatuses, parentStatuses,
-        timing, deadlines };
+        timingKeys, deadlines };
 }

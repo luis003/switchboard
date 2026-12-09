@@ -62,7 +62,7 @@ function withCoreFields(installationInput, additions, conflictCode) {
     let added = 0;
     for (const [tableKey, fields] of additions) {
         const spec = core?.tables.find(({ key }) => key === tableKey);
-        if (!spec) throw new Error(`NATIVE_${tableKey.toUpperCase()}_TABLE_MISSING`);
+        if (!spec) throw new Error(tableKey === 'requests' ? 'NATIVE_REQUESTS_TABLE_MISSING' : 'NATIVE_TASKS_TABLE_MISSING');
         for (const field of fields) {
             const existing = spec.fields.find(({ key }) => key === field.key);
             if (!existing) {

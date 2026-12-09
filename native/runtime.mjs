@@ -16,20 +16,23 @@ export async function runNative(base, output, contract, planner, resolveConfigur
     const { recordId, teamKey } = eventInput;
     const api = await resolveConfiguration(base, contract, planner.validateConfig);
     const { fail, isId, rows, cells, linkIds, linkedId, config, types, requests, tasks, routes,
-        inputs, childStatuses, parentStatuses, timing, deadlines } = api;
+        inputs, childStatuses, parentStatuses, timingKeys, deadlines } = api;
+    const timing = timingKeys.tasks.length > 0;
     const inputKeys = [...inputs.values()].map(({ projectionKey }) => projectionKey);
     const requestKeys = ['title', 'type', 'status', 'recheck', 'token', 'pending', 'index', 'tasks', ...inputKeys,
-        ...(timing ? ['due'] : [])];
+        ...timingKeys.requests];
     const centralKeys = ['title', 'key', 'lane', 'template', 'team', 'status', 'request',
-        ...(timing ? ['routed', 'started', 'closed'] : []),
+        ...timingKeys.tasks,
         ...[...routes.keys()].map((team) => `work.${team}`)];
     const teamKeys = ['task', 'status'];
     const limit = 25;
     const now = new Date();
     const stamp = now.toISOString();
-    // Deadlines count business days (Monday to Friday, UTC) from the run that first routes the request.
-    function dueAt(days) {
-        const date = new Date(now.getTime());
+    // Deadlines count business days (Monday to Friday, UTC) from the earliest Routed At of the request's tasks.
+    function dueAt(days, current) {
+        const routed = [...current.values()].map(({ task }) => task.routed)
+            .filter((value) => typeof value === 'string' && !Number.isNaN(Date.parse(value))).sort();
+        const date = new Date(routed.length ? Date.parse(routed[0]) : now.getTime());
         for (let left = days; left > 0;) {
             date.setUTCDate(date.getUTCDate() + 1);
             const day = date.getUTCDay();
@@ -181,7 +184,8 @@ export async function runNative(base, output, contract, planner, resolveConfigur
             if (task.status !== work.status) {
                 const update = { id: task.id, status: work.status };
                 if (timing) {
-                    if (work.status !== 'queued' && !task.started) update.started = stamp;
+                    // Only a move out of queued is a start; tasks already in flight at upgrade stay unstamped.
+                    if (task.status === 'queued' && work.status !== 'queued' && !task.started) update.started = stamp;
                     if (work.status === 'done' && !task.closed) update.closed = stamp;
                     if (work.status !== 'done' && task.closed) update.closed = null;
                 }
@@ -197,7 +201,7 @@ export async function runNative(base, output, contract, planner, resolveConfigur
             else status = 'active';
         }
         const due = timing && entries.length && !request.due && deadlines.has(request.type)
-            ? dueAt(deadlines.get(request.type)) : null;
+            ? dueAt(deadlines.get(request.type), current) : null;
         return { taskUpdates, status, due, index: entries.length ? JSON.stringify({ version: 1, entries }) : null };
     }
 
@@ -301,7 +305,7 @@ export async function runNative(base, output, contract, planner, resolveConfigur
     const statusChanged = status !== null && status !== request.status;
     await verifyOwner();
     pending = JSON.stringify({
-        ...intent, phase: 'status', taskUpdates, requestStatus: statusChanged ? status : null, ...(due ? { requestDue: due } : {}),
+        ...intent, phase: 'status', taskUpdates, requestStatus: statusChanged ? status : null, requestDue: due,
     });
     if (pending.length > 65000 || (index?.length ?? 0) > 65000) fail('NATIVE_JOURNAL_LIMIT');
     await updateRequest({ pending });
@@ -315,6 +319,6 @@ export async function runNative(base, output, contract, planner, resolveConfigur
         token: null, pending: null, index, ...(recheck ? { recheck: null } : {}), ...(statusChanged ? { status } : {}),
         ...(due ? { due } : {}),
     });
-    report.requestUpdates = Number(statusChanged);
+    report.requestUpdates = Number(statusChanged || Boolean(due));
     finish(!current.size && status === null ? 'no-eligible-tasks' : 'reconciled');
 }

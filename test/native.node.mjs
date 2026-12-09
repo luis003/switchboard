@@ -494,7 +494,8 @@ test('sets Due At once from the request type deadline in business days and backf
     const due = request['Due At'];
     assert.match(due, iso);
     assert.ok(![0, 6].includes(new Date(due).getUTCDay()));
-    assert.equal(weekdaysBetween(new Date().toISOString(), due), 3);
+    const routed = f.records('Tasks').map((row) => row['Routed At']).sort()[0];
+    assert.equal(weekdaysBetween(routed, due), 3);
     const writes = f.writes().length;
     assert.equal((await f.run()).outcome, 'unchanged');
     assert.equal(f.writes().length, writes);
@@ -509,7 +510,7 @@ test('sets Due At once from the request type deadline in business days and backf
     assert.equal(fresh.records('Requests')[0]['Due At'] ?? null, null);
 });
 
-test('timing is off without the fields, all or nothing, and deadlines are validated', async () => {
+test('timing is off unless all four fields exist with the contract type, and deadlines are validated', async () => {
     const legacyInput = withoutTiming(installation);
     const legacy = fixture(500, legacyInput);
     assert.equal((await legacy.run()).outcome, 'reconciled');
@@ -517,9 +518,18 @@ test('timing is off without the fields, all or nothing, and deadlines are valida
     setDeadlines(legacy, { 'workspace-setup': 2 });
     await assert.rejects(legacy.run(), { message: 'NATIVE_TIMING_FIELDS_MISSING' });
 
-    const partial = fixture(600);
-    partial.tables.get('Tasks').fields.delete('Closed At');
-    await assert.rejects(partial.run(), { message: 'NATIVE_TIMING_PARTIAL' });
+    // A customer field that shares one timing name, or all four names with another type, leaves routing alone.
+    for (const mutate of [
+        (f) => f.tables.get('Tasks').fields.delete('Closed At'),
+        (f) => { f.tables.get('Requests').getField('Due At').type = 'date'; },
+    ]) {
+        const f = fixture(600);
+        mutate(f);
+        assert.equal((await f.run()).outcome, 'reconciled');
+        for (const row of f.records('Tasks')) assert.equal(Object.hasOwn(row, 'Routed At'), false);
+        setDeadlines(f, { 'workspace-setup': 2 });
+        await assert.rejects(f.run(), { message: 'NATIVE_TIMING_FIELDS_MISSING' });
+    }
 
     const f = fixture(700);
     for (const deadlines of [[], null, { unknown: 2 }, { 'workspace-setup': 0 }, { 'workspace-setup': 1.5 },
@@ -530,6 +540,38 @@ test('timing is off without the fields, all or nothing, and deadlines are valida
     setDeadlines(f, {});
     assert.equal((await f.run()).outcome, 'reconciled');
     assert.equal(f.writes().filter(({ table }) => table === 'Switchboard Config').length, 0);
+});
+
+test('tasks already in flight at upgrade keep an empty Started At', async () => {
+    const f = fixture();
+    await f.run();
+    const [it] = f.records('IT Work');
+    it.Status = 'active';
+    await f.run(f.workEvent('it'));
+    const task = f.records('Tasks').find((row) => row['Team Key'] === 'it');
+    task['Started At'] = null;
+    it.Status = 'done';
+    await f.run(f.workEvent('it'));
+    assert.equal(task['Started At'], null);
+    assert.match(task['Closed At'], iso);
+});
+
+test('Due At counts business days from the earliest Routed At, over weekends', async () => {
+    for (const [routed, days, due] of [
+        ['2026-12-04T17:00:00.000Z', 1, '2026-12-07T17:00:00.000Z'],
+        ['2026-12-05T10:00:00.000Z', 1, '2026-12-07T10:00:00.000Z'],
+        ['2026-12-04T17:00:00.000Z', 6, '2026-12-14T17:00:00.000Z'],
+    ]) {
+        const f = fixture();
+        await f.run();
+        const tasks = f.records('Tasks');
+        tasks[0]['Routed At'] = routed;
+        tasks[1]['Routed At'] = '2026-12-20T09:00:00.000Z';
+        setDeadlines(f, { 'workspace-setup': days });
+        const report = await f.run();
+        assert.equal(report.requestUpdates, 1);
+        assert.equal(f.records('Requests')[0]['Due At'], due);
+    }
 });
 
 test('timing schema upgrade adds the four fields once without blockers', () => {

@@ -64,7 +64,10 @@ export function syncIntakeSpec({ previous = null, table, routing, defaults = {} 
     const fields = [];
     for (const field of table.fields) {
         const result = classify(field);
-        if (result.engine) continue;
+        if (result.engine) {
+            if (before.has(field.name)) changes.push(`removed ${field.name}: Switchboard writes this field itself`);
+            continue;
+        }
         if (result.skip) {
             skipped.push({ name: field.name, type: field.type, reason: result.skip });
             if (before.has(field.name)) changes.push(`removed ${field.name}: ${result.skip}`);
