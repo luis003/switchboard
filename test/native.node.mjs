@@ -438,7 +438,7 @@ function withoutTiming(input) {
     const legacy = structuredClone(input);
     const timingNames = new Set(['Due At', 'Routed At', 'Started At', 'Closed At']);
     for (const table of legacy.packs[0].tables) table.fields = table.fields.filter(({ name }) => !timingNames.has(name));
-    legacy.packs[0].revision = 1;
+    legacy.packs[0].revision = 2;
     return legacy;
 }
 function weekdaysBetween(from, to) {
@@ -577,7 +577,7 @@ test('Due At counts business days from the earliest Routed At, over weekends', a
 test('timing schema upgrade adds the four fields once without blockers', () => {
     const legacy = withoutTiming(nativeInstallationInput({ workspaceId }));
     const upgraded = withNativeTiming(legacy);
-    assert.equal(upgraded.packs[0].revision, 2);
+    assert.equal(upgraded.packs[0].revision, nativeInstallationInput({ workspaceId }).packs[0].revision);
     const names = (key) => upgraded.packs[0].tables.find((table) => table.key === key).fields.map(({ name }) => name);
     assert.ok(names('requests').includes('Due At'));
     for (const name of ['Routed At', 'Started At', 'Closed At']) assert.ok(names('tasks').includes(name));
@@ -586,4 +586,23 @@ test('timing schema upgrade adds the four fields once without blockers', () => {
     const conflicting = structuredClone(legacy);
     conflicting.packs[0].tables.find(({ key }) => key === 'tasks').fields.push({ key: 'routed', name: 'Sent At', type: 'singleLineText' });
     assert.throws(() => withNativeTiming(conflicting), { message: 'NATIVE_TIMING_FIELD_CONFLICT' });
+});
+
+test('Due At is reserved as a routing input only while timing is installed', async () => {
+    const asInput = (f) => {
+        const [row] = f.records('Switchboard Config');
+        const definition = JSON.parse(row.Definition);
+        definition.inputFields.push({ key: 'due', name: 'Due At', type: 'singleLineText' });
+        row.Definition = JSON.stringify(definition);
+    };
+    const tracked = fixture();
+    asInput(tracked);
+    await assert.rejects(tracked.run(), { message: 'NATIVE_CONFIG_INPUT_INVALID' });
+    // A base without Tasks timing fields, where the customer has their own Due At on Requests.
+    const customer = withoutTiming(installation);
+    customer.packs[0].tables.find(({ key }) => key === 'requests').fields
+        .push({ key: 'customerDue', name: 'Due At', type: 'singleLineText' });
+    const plain = fixture(800, customer);
+    asInput(plain);
+    assert.equal((await plain.run()).outcome, 'reconciled');
 });

@@ -29,7 +29,7 @@ Prefer a guided setup? The **Switchboard Setup Kit** (paid download) packages th
 
 ## What is verified
 
-- 173 automated tests on synthetic data, including the generated Airtable script run against a simulated base.
+- 175 automated tests on synthetic data, including the generated Airtable script run against a simulated base.
 - Live event tests in disposable Airtable bases: request creation, explicit recheck, status return, missing-information handling, stable task IDs, preserved titles and notes, and independent requests created together.
 
 ## Boundaries

@@ -55,7 +55,7 @@ export function nativeInstallationInput({ workspaceId, name = 'Switchboard' }) {
         version: 1, key, revision: 1, placement: 'shared', forms: [], tables: [{ ...structuredClone(work), name }],
     });
     const packs = [{
-        version: 1, key: 'core', revision: 2, placement: 'core',
+        version: 1, key: 'core', revision: 3, placement: 'core',
         tables: [requests, tasks, configuration],
         forms: [{ key: 'submitRequest', name: 'Submit a Request', table: 'requests', fields: ['title', 'type', 'location', 'details'] }],
     }, team('it', 'IT Work'), team('facilities', 'Facilities Work')];

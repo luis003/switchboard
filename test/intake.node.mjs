@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildIntakeKit, intakeFingerprint, prefillLink, validateIntakeSpec } from '../intake/build.mjs';
-import { syncIntakeSpec } from '../intake/sync.mjs';
+import { readLiveBase, syncIntakeSpec } from '../intake/sync.mjs';
 import { nativeTimingInstalled } from '../native/schema.mjs';
 
 const spec = JSON.parse(readFileSync(new URL('../intake/example.json', import.meta.url), 'utf8'));
@@ -226,4 +226,23 @@ test('python script builds the same link as the JavaScript builder', (t) => {
     const fromJs = new URL(prefillLink(input, values));
     assert.deepEqual([...fromPython.searchParams], [...fromJs.searchParams]);
     assert.throws(() => execFileSync(python, [script, JSON.stringify({ ...values, Priority: 'Urgent' })], { stdio: 'pipe' }));
+});
+
+test('readLiveBase reports whether delay tracking is installed', async () => {
+    const field = (id, name, type = 'singleLineText') => ({ id: 'fld' + id.padStart(14, '0'), name, type });
+    const schema = (withClosed) => ({ tables: [
+        { id: 'tbl00000000000001', name: 'Requests', fields: [field('1', 'Title'), field('2', 'Request Type'), field('3', 'Due At')] },
+        { id: 'tbl00000000000002', name: 'Tasks', fields: [field('4', 'Routed At'), field('5', 'Started At'),
+            ...(withClosed ? [field('6', 'Closed At')] : [])] },
+        { id: 'tbl00000000000003', name: 'Switchboard Config', fields: [field('7', 'Key'), field('8', 'Approved'), field('9', 'Definition')] },
+    ] });
+    const records = { records: [{ id: 'rec00000000000001', fields: {
+        fld00000000000007: 'routing', fld00000000000008: 'yes', fld00000000000009: JSON.stringify(routing),
+    } }] };
+    for (const withClosed of [true, false]) {
+        const fetchImpl = async (url) => new Response(JSON.stringify(String(url).includes('/meta/') ? schema(withClosed) : records),
+            { status: 200, headers: { 'content-type': 'application/json' } });
+        const result = await readLiveBase({ token: 'synthetic-token', baseId: 'app00000000000001', fetchImpl });
+        assert.equal(result.timing, withClosed);
+    }
 });
